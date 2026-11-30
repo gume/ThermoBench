@@ -118,14 +118,17 @@ def test_screenshot_503_without_module(client):
     assert r.status_code == 503
 
 
-def test_rapi_test_reports_failure_without_docker(sandbox):
-    # docker mode but no docker binary on this machine -> clean error, not a crash
+def test_rapi_test_reports_failure_when_compose_unavailable(sandbox):
+    # docker mode but the sandbox is not a compose project -> the agent must
+    # report a clean failure instead of crashing or hanging
     app = create_app(tb_home=sandbox, mode="docker", sim_url="http://127.0.0.1:9", shot_url="")
     app.config["TESTING"] = True
     with app.test_client() as c:
         r = c.post("/rapi/test")
-        assert r.status_code == 500
-        assert r.get_json()["ok"] is False
+        j = r.get_json()
+        assert j["ok"] is False
+        assert j["returncode"] != 0
+        assert "host path" in j["output"]
 
 
 def test_logs_404_when_missing(client):
