@@ -249,13 +249,16 @@ bin/tbctl ha run mqtt '{"broker":"mosquitto","port":1883}'   # add the MQTT inte
 bin/tbctl ha run bridge                     # push the entities now (it also does this every 10 s)
 ```
 
-Open <http://localhost:8124/> — device **ThermoBench heatpumpsn_house** with 17
-components: room temperatures, boiler/radiator/floor values as sensors, the boiler,
-pump and mixer controls as `switch`/`number`/`button` entities. Toggle
-`switch.thermobench_heatpumpsn_house_boiler1_on` and the plant follows within one tick:
+Open <http://localhost:8124/> — device **ThermoBench heatpumpsn_house** with 18
+components (68 entities): room temperatures, boiler/radiator/floor/AC values as sensors,
+the boiler, pump, mixer and AC controls as `switch`/`number`/`button` entities. Toggle
+`switch.thermobench_heatpumpsn_house_boiler1_on` and the plant follows within one tick.
+`binary_sensor.thermobench_heatpumpsn_house_ac_living_running` shows the living room air
+unit cutting in and out on its own thermostat:
 
 ```bash
 curl -s http://localhost:8081/api/components/boiler1/controls   # -> {"on": false, ...}
+curl -s http://localhost:8081/api/components/ac_living/sensors  # -> {"heat_kw": 3.1, ...}
 ```
 
 Finally the HeatpumpsN Home Assistant files (blueprint from

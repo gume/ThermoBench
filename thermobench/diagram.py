@@ -36,6 +36,7 @@ ROOM_OFF, ROOM_W = 196, 106
 PUMP_Y, MIXER_Y = 140, 210
 ROWS_Y0 = 268
 ROW_H = 74
+AC_H, AC_GAP = 34, 8      # an air unit sits inside its room box, under the emitter
 LEGEND_H = 74
 
 COLORS = {"supply": "#d2793a", "return": "#3d7ab8", "cold": "#3d7ab8", "air": "#e8a33d"}
@@ -167,6 +168,31 @@ def build_diagram(snapshot: dict) -> dict:
                        "size": 10, "anchor": "start", "fill": MUTED, "cls": "diag-muted"})
 
         rows = [{"id": cid, "y": ROWS_Y0 + j * ROW_H} for j, cid in enumerate(ids)]
+
+        def room_groups():
+            """(first, last, room, air_units) for every room in this column."""
+            out = []
+            k = 0
+            while k < len(rows):
+                room = room_of(rows[k]["id"])
+                if room is None:
+                    k += 1
+                    continue
+                m = k
+                while m + 1 < len(rows) and room_of(rows[m + 1]["id"]) == room:
+                    m += 1
+                out.append((k, m, room, acs_by_room.get(room, [])))
+                k = m + 1
+            return out
+
+        groups = room_groups()
+        # a room with air units grows downwards: push the following rows down so
+        # nothing is drawn over anything else
+        for first, last, _room, acs in groups:
+            extra = len(acs) * (AC_H + AC_GAP)
+            if extra:
+                for later in rows[last + 1:]:
+                    later["y"] += extra
         last_cy = rows[-1]["y"] + EMIT_H / 2.0 if rows else ROWS_Y0
 
         # main lines (pump/mixer circles are drawn on top of the supply line)
@@ -189,28 +215,22 @@ def build_diagram(snapshot: dict) -> dict:
             pipes.append({"points": [(emit_x + EMIT_W, cy), (rx, cy)], "kind": "return", "width": 2})
             nodes.append(node(row["id"], "emitter", emit_x, row["y"], EMIT_W, EMIT_H, circuit_name))
 
-        # room boxes: merge consecutive emitters that feed the same room
-        k = 0
-        while k < len(rows):
-            room = room_of(rows[k]["id"])
-            if room is None:
-                k += 1
-                continue
-            m = k
-            while m + 1 < len(rows) and room_of(rows[m + 1]["id"]) == room:
-                m += 1
-            top = rows[k]["y"] - 6
-            bottom = rows[m]["y"] + EMIT_H + 6
+        # room boxes: merge consecutive emitters that feed the same room; an air unit
+        # (AC) is part of the room box, below the emitter it shares the room with
+        for first, last, room, acs in groups:
+            top = rows[first]["y"] - 6
+            natural_bottom = rows[last]["y"] + EMIT_H + 6
+            bottom = natural_bottom + len(acs) * (AC_H + AC_GAP)
             nodes.append(node(room, "room", room_x, top, ROOM_W, bottom - top, circuit_name))
-            ac_y = bottom
-            for ac in acs_by_room.get(room, []):
-                ac_y += 52
-                nodes.append(node(ac, "ac", room_x + 5, ac_y, ROOM_W - 10, 38, circuit_name))
-                pipes.append({"points": [(room_x + ROOM_W / 2.0, bottom),
+            ac_y = natural_bottom
+            for ac in acs:
+                ac_y += AC_GAP
+                nodes.append(node(ac, "ac", room_x + 6, ac_y, ROOM_W - 12, AC_H, circuit_name))
+                pipes.append({"points": [(room_x + ROOM_W / 2.0, natural_bottom),
                                         (room_x + ROOM_W / 2.0, ac_y)],
                               "kind": "air", "width": 2})
-                col_bottom = max(col_bottom, ac_y + 38)
-            k = m + 1
+                ac_y += AC_H
+            col_bottom = max(col_bottom, bottom)
 
         col_bottom = max(col_bottom, rows[-1]["y"] + EMIT_H if rows else ROWS_Y0 + EMIT_H)
         max_bottom = max(max_bottom, col_bottom)

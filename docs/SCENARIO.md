@@ -7,7 +7,7 @@ everything over the API. Two scenarios ship with the repo:
 | file | what it shows |
 |---|---|
 | [scenarios/demo_house.yaml](../scenarios/demo_house.yaml) | two circuits, mixer + radiator + floor + AC, all controls on the dashboard |
-| [scenarios/heatpumpsn_house.yaml](../scenarios/heatpumpsn_house.yaml) | three circuits driven by the HeatpumpsN controller pod, mixer before the pump |
+| [scenarios/heatpumpsn_house.yaml](../scenarios/heatpumpsn_house.yaml) | three circuits driven by the HeatpumpsN controller pod, mixer before the pump, plus an air unit in the living room |
 
 Machine-readable companion: `GET /api/scenario/schema` (JSON Schema, with the full
 component catalogue under `x-component-types`) and `GET /api/component-types`.

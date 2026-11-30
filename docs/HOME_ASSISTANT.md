@@ -138,10 +138,11 @@ The mixer's pulsed controls are the reason the simulator supports a `pulse` topi
 `button` press publishes `1` to `…/control/mixer1/pulse_open/pulse` and the simulator
 opens the valve itself for that many seconds and releases it. No state is kept in HA.
 
-In the scenario `heatpumpsn_house` the bridge creates 62 entities (17 components:
-51 sensors, 4 binary sensors, 4 switches, 1 number, 2 buttons). Boolean sensors are
-`binary_sensor` entities on purpose: as a numeric sensor Home Assistant rejects the
-payload (`non-numeric value: True`).
+In the scenario `heatpumpsn_house` the bridge creates 68 entities (18 components:
+54 sensors, 5 binary sensors, 5 switches, 2 numbers, 2 buttons). Boolean sensors are
+`binary_sensor` entities on purpose — a numeric sensor cannot carry an on/off state.
+The simulator publishes those booleans as JSON `true` / `false`, exactly what the
+discovery config declares as `payload_on` / `payload_off`.
 
 The bridge also reads the retained discovery configs back on startup, so entities an
 earlier run (or an older scenario) left behind are retired instead of piling up.

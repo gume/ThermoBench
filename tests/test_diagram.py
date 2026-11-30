@@ -51,9 +51,12 @@ def test_rooms_and_ac_are_placed(diagram):
     acs = by_role.get("ac", [])
     assert [n["id"] for n in acs] == ["ac_living"]
     assert acs[0]["column"] == "main"
-    # the AC hangs below its room box
+    # an air unit is part of its room box, under the emitter it shares the room with
     living = next(n for n in by_role["room"] if n["id"] == "living")
-    assert acs[0]["y"] > living["y"] + living["h"]
+    assert living["y"] < acs[0]["y"] <= living["y"] + living["h"]
+    assert acs[0]["y"] + acs[0]["h"] <= living["y"] + living["h"]
+    assert living["x"] < acs[0]["x"]
+    assert acs[0]["x"] + acs[0]["w"] < living["x"] + living["w"]
 
 
 def test_live_values_are_included(diagram):

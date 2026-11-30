@@ -148,6 +148,10 @@ subscribe  thermobench/<scenario>/param/<component>/<param>/set     JSON or raw 
 subscribe  thermobench/<scenario>/sim/{start|stop|restart|step}
 ```
 
+Numbers are published as plain decimal text, booleans as JSON `true` / `false`
+(so an on/off sensor can be consumed as a binary sensor with
+`payload_on: "true"`), and the `controls/...` state is JSON.
+
 The control values are published so a client can mirror the plant state without
 polling: that is what the Home Assistant bridge uses
 ([HOME_ASSISTANT.md](HOME_ASSISTANT.md)). The `pulse` topic exists for momentary

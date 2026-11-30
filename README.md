@@ -297,7 +297,8 @@ mixer, and speaks the firmware's MQTT contract unchanged
 (`heatpumpsn/controller/state/...`, `.../cmd/...`). The demo scenario
 [scenarios/heatpumpsn_house.yaml](scenarios/heatpumpsn_house.yaml) has three circuits and
 six rooms — three radiators in parallel on `pump1`, two on `pump2`, and a floor loop where
-the mixer sits **before** the pump:
+the mixer sits **before** the pump. The living room also has an `ac` air unit heating it
+alongside `rad_living`, with its own thermostat and no link to the controller:
 
 ```bash
 # on the runtime host, with modules "mqtt controllers" enabled:

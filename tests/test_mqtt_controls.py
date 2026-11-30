@@ -67,6 +67,22 @@ def test_tick_publishes_control_values(bridge):
     assert json.loads(controls["thermobench/demo_house/controls/boiler1/setpoint"]) > 0
 
 
+def test_bool_sensors_publish_json_booleans(bridge):
+    """Discovery declares payload_on "true"; a str(True) payload leaves it 'unknown'."""
+    bridge._on_tick(0.0, bridge.engine.flat_sensors())
+    sensors = dict(bridge.client.payloads(f"thermobench/{bridge.engine.name}/sensors/"))
+    bools = {f"{cid}.{sname}"
+             for cid, comp in bridge.engine.components.items()
+             for sname, spec in comp.sensors.items() if spec.kind == "bool"}
+    assert bools, "the demo scenario must have on/off sensors to cover this"
+    for key in sorted(bools):
+        payload = sensors[f"thermobench/demo_house/sensors/{key.replace('.', '/')}"]
+        assert payload in ("true", "false"), f"{key} published {payload!r}"
+    # numbers stay plain values, not JSON strings
+    assert isinstance(sensors["thermobench/demo_house/sensors/boiler1/supply_temp"],
+                      (int, float))
+
+
 def test_tick_announces_presence_once(bridge):
     bridge._on_tick(0.0, {})
     bridge._on_tick(2.0, {})

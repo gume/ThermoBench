@@ -127,7 +127,10 @@ class MqttBridge:
                 self._announce(sim)
             for key, value in flat.items():
                 cid, sname = key.split(".", 1)
-                self.client.publish(f"{self.prefix}/{sim}/sensors/{cid}/{sname}", value)
+                # on/off sensors travel as JSON booleans: "True" would not match
+                # the payload_on/payload_off a discovery-driven client expects
+                payload = json.dumps(value) if isinstance(value, bool) else value
+                self.client.publish(f"{self.prefix}/{sim}/sensors/{cid}/{sname}", payload)
             for cid, comp in self.engine.components.items():
                 for cname, value in comp.control_values().items():
                     self.client.publish(f"{self.prefix}/{sim}/controls/{cid}/{cname}",

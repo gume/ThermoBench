@@ -8,6 +8,9 @@
 #                                       -> radiator -> office
 #   floor circuit        boiler -> mixer1 -> pump3 -> floor pipes -> bathroom
 #                        (in this house the mixer sits BEFORE the pump)
+#   living room          air-conditioning unit used for heating (reverse cycle), in
+#                        parallel with rad_living; not part of the water circuits and
+#                        not driven by HeatpumpsN — it has its own thermostat
 #
 # A circuit is one pump feeding several radiators in parallel: every radiator gets the
 # boiler's forward temperature and its circuit's flow, and emits according to its own
@@ -68,6 +71,14 @@ components:
     type: room
     params: {volume_m3: 65.0, ua_w_per_k: 60.0, internal_capacity_kj_per_k: 200.0,
              initial_temp: 18.0}
+
+  # --- living room AC: air source, outside the water circuits ---------------
+  # It has its own thermostat (setpoint + hysteresis) and is not driven by
+  # HeatpumpsN; it heats the same room as rad_living, so the room sums both.
+  - id: ac_living
+    type: ac
+    params: {rated_heat_kw: 3.5, cop: 3.2, hysteresis_c: 0.5, lag_s: 30.0}
+    controls: {on: true, mode: heat, setpoint: 21.0}
 
   - id: rad_kitchen
     type: radiator
@@ -168,6 +179,7 @@ connections:
 
   # room feedback into the emitters
   - {from: living.temperature, to: rad_living.room_temp}
+  - {from: living.temperature, to: ac_living.room_temp}
   - {from: kitchen.temperature, to: rad_kitchen.room_temp}
   - {from: hall.temperature, to: rad_hall.room_temp}
   - {from: bedroom.temperature, to: rad_bed.room_temp}
@@ -176,6 +188,7 @@ connections:
 
   # heat delivered into the rooms
   - {from: rad_living.heat_kw, to: living.heat_kw}
+  - {from: ac_living.heat_kw, to: living.heat_kw}      # air heat adds to the radiator
   - {from: rad_kitchen.heat_kw, to: kitchen.heat_kw}
   - {from: rad_hall.heat_kw, to: hall.heat_kw}
   - {from: rad_bed.heat_kw, to: bedroom.heat_kw}

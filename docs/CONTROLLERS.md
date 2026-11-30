@@ -196,12 +196,18 @@ circuits, with the radiators of a circuit in parallel on that circuit's pump:
 
 ```
 boiler1 ──┬─ pump1 → radiator → living room          (circuit rad1)
-          │        → radiator → kitchen
+          │        → radiator → kitchen               + ac_living (air)
           │        → radiator → hall
           ├─ pump2 → radiator → bedroom              (circuit rad2)
           │        → radiator → office
           └─ mixer1 → pump3 → floor pipes → bathroom (circuit floor, mixer before pump)
 ```
+
+`ac_living` is a reverse-cycle air unit that heats the living room in parallel with
+`rad_living`: it is not on the water side, HeatpumpsN never sees it, and it runs its own
+thermostat (`on`, `mode`, `setpoint`). Its heat adds to the radiator's, which is why the
+living room ends up warmer than the rooms the controller regulates — useful when you want
+to see that the controller is not the only source of heat.
 
 ```bash
 # on the runtime host
