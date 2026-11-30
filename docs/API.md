@@ -4,11 +4,16 @@
 
 The simulator API is documented live: `GET /docs` (Swagger UI), `GET /api/openapi.json`
 (OpenAPI 3.0), `GET /api/component-types`, `GET /api/scenario/schema`. This page is the
-same story as a sequence of `curl` calls, against the tunnel (`localhost:8081`).
+same story as a sequence of `curl` calls, against the tunnel.
 
 ```bash
-API=http://localhost:8081/api
+API=http://localhost:8081/api                        # plain port (forward 8081)
+# through the single door instead, with no extra forward: port 8099 + the header
+#   curl -H 'Host: sim.localhost' http://localhost:8099/api/status
 ```
+
+`curl` and `getent` do not resolve `*.localhost`, so the door needs the Host header
+while a browser does not — see [EDGE.md](EDGE.md#reach-it-from-your-machine).
 
 ## 1. Learn the model
 
@@ -132,7 +137,8 @@ curl -s $API/state | jq '.components.room1.sensors.temperature'
 curl -s $API/history | jq '.series["room1.temperature"] | .[-1]'
 curl -s $API/diagram | jq '.columns'          # layout data
 curl -s $API/diagram.svg > plan.svg           # schematic with live values
-open http://localhost:8081/                   # dashboard
+open http://sim.localhost:8099/              # dashboard (browser: the door resolves)
+open http://localhost:8081/                  # the same, plain port
 ```
 
 ## MQTT
@@ -233,8 +239,10 @@ Two details that only show up in practice:
 response, and prints a pass/fail line per operation:
 
 ```bash
-bin/api-smoke.sh              # 48 checks: reads, build, restart, simulation control
+bin/api-smoke.sh              # reads, build, restart, simulation control, the door
 bin/api-smoke.sh --full       # + POST /rapi/down then /rapi/up (whole stack cycle)
+                              # the edge section is skipped when TB_EDGE_PORT is not
+                              # forwarded; it prints "skip" instead of failing
 bin/api-smoke.sh --list       # print the curl calls, run nothing
 
 TB_SIM_URL=http://localhost:8081 TB_RUNTIME_URL=http://localhost:8091 bin/api-smoke.sh

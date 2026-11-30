@@ -14,6 +14,16 @@ simulator (`GET /api/guides` lists them, `GET /api/guides/<name>.md` returns one
 | [HOME_ASSISTANT.md](HOME_ASSISTANT.md) | the Home Assistant app: start, onboard, tokens, the MQTT bridge, integration scripts, MCP, **customizing Home Assistant** |
 | [API.md](API.md) | the REST/MQTT surface as a workflow: build a scenario, upload it, run it, find controls and sensors |
 
+Two things are worth knowing before any guide:
+
+* the **dashboard and Home Assistant are opened in a browser** through the single
+  door: `http://sim.localhost:8099/`, `http://ha.localhost:8099/`
+  ([EDGE.md](EDGE.md));
+* the **`curl` examples use the plain published ports** (`localhost:8081`,
+  `:8091`, `:8124`), because `curl`/`getent` on Linux and WSL do not resolve
+  `*.localhost` — with only the door forwarded, add
+  `-H 'Host: sim.localhost'` and use port 8099.
+
 Nothing above duplicates the machine-readable side: the API documents itself
 (`/docs` Swagger UI, `/api/openapi.json`, `/api/component-types`,
 `/api/scenario/schema`, and `/rapi/docs` for the runtime agent). `bin/tbctl docs`

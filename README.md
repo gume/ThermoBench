@@ -18,28 +18,28 @@ New here? Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 ## Architecture
 
 ```
- dev machine (this repo, WSL)                headless target host (docker)
- ┌──────────────────────────┐   your tunnel  ┌──────────────────────────────────────┐
- │ bin/tbctl                │ ─────────────► │ <service folder> (e.g. /opt/thermobench) │
- │  TB_RUNTIME_URL          │   localhost:   │  ┌─────────────┐  ┌──────────────┐  │
- │                          │ ── 8091 ─────► │  │ runtime     │  │ simulator    │  │
- │  lifecycle   /rapi/*     │                │  │ agent       │──│ (dashboard + │  │
- │  push-api    HTTP tar    │                │  │ /rapi/*     │  │  REST + MQTT)│  │
- │  rapi/shot/test ◄────────┤ ── 8081 ◄────► │  └─────────────┘  └──────┬───────┘  │
- │  api (simulator REST)    │                │        docker.sock ▲         │       │
- │  git push (optional)     │                │  apps (profiles): mqtt,      │       │
- └──────────────────────────┘                │  control, homeassistant,     │       │
-                                             │  screenshot ◄────────────────┘       │
-                                             └──────────────────────────────────────┘
+ dev machine (WSL)                    tunnel          target host (docker)
+ ----------------------------------- -------------   ---------------------------------
+ browser                                    8099 -->  edge (Caddy): one published port,
+   http://sim.localhost:8099/                             the Host header picks the service
+   http://api.localhost:8099/rapi/docs                    +-- api.localhost -> runtime agent
+   http://ha.localhost:8099/                              +-- sim.localhost -> simulator
+   ws://mqtt.localhost:8099/mqtt                          +-- ha.localhost  -> Home Assistant
+                                                          +-- mqtt.localhost-> broker ws:9001
+ bin/tbctl                                  8091 -->  runtime agent   /rapi/*
+   deploy, apps, logs, test, routes         8081 -->  simulator       /api/*
+   push-api (code as tar over HTTP)
 ```
 
 One channel only: HTTP to the runtime API. `bin/tbctl` never uses ssh, rsync or a
-shared filesystem — you create the tunnel, it does the calls.
+shared filesystem — you create the tunnel, it does the calls. The `edge` app is the
+optional single door in front of everything ([docs/EDGE.md](docs/EDGE.md)); the plain
+ports stay available for `curl` and for `bin/tbctl`.
 
 Everything on the target lives inside the service folder (the actual folder
 `install.sh` runs from, e.g. `/opt/thermobench` — never the home root). Nothing is
-installed on the host OS: docker mode builds images and runs
-containers; without docker, `bin/tbctl` uses a python virtualenv inside the folder.
+installed on the host OS: docker builds the images and runs the containers, and the
+runtime refuses to install without docker rather than improvising a python setup.
 
 ## Repository layout
 
@@ -70,12 +70,13 @@ containers; without docker, `bin/tbctl` uses a python virtualenv inside the fold
 │   ├── heatpumpsn/            #   ESP32 controller emulation
 │   ├── homeassistant/         #   Home Assistant + the MQTT bridge
 │   ├── control/               #   demo thermostat driving the boiler via REST
-│   └── screenshot/            #   headless-chromium screenshot service
+│   ├── screenshot/            #   headless-chromium screenshot service
+│   └── edge/                  #   the single door: Caddy, one port, Host-based routing
 ├── scenarios/
 │   ├── demo_house.yaml        #   two-room demo, all controls on the dashboard
 │   └── heatpumpsn_house.yaml  #   three circuits driven by the HeatpumpsN app
 ├── tests/                     # pytest suite (runs on the remote host, see below)
-└── docs/                      # GETTING_STARTED, SCENARIO, APPS, CONTROLLERS, API
+└── docs/                      # GETTING_STARTED, SCENARIO, APPS, EDGE, CONTROLLERS, API
 ```
 
 ## Quick start (on a host with docker)
@@ -84,8 +85,9 @@ containers; without docker, `bin/tbctl` uses a python virtualenv inside the fold
 mkdir -p /opt/thermobench && cd /opt/thermobench
 curl -sL https://raw.githubusercontent.com/gume/ThermoBench/main/install.sh | sh
 #   -> checks docker, installs the runtime agent only, API on :8091
-bin/tbctl deploy          # fetch + build + start the default app set (simulator)
-# dashboard: http://localhost:8081/    API: http://localhost:8081/api/status
+bin/tbctl deploy          # fetch + build + start the default set (simulator + edge)
+# through the door (forward 8099):  http://sim.localhost:8099/   http://api.localhost:8099/rapi/docs
+# plain ports (forward 8081/8091):  http://localhost:8081/       http://localhost:8091/rapi/health
 bin/tbctl apps            # what is available, what is deployed, what runs
 bin/tbctl stop            # down/stop: stop the apps, the agent keeps running
 ```
@@ -368,6 +370,10 @@ then restart (`POST /rapi/restart` or `bin/tbctl restart`).
   MQTT broker on the host (e.g. on 1883), skip this app and set
   `TB_MQTT_HOST=172.17.0.1` (docker bridge gateway = the host) in `config/tb.env`
   instead — the simulator will use the host's broker.
+- **edge** — the single door ([docs/EDGE.md](docs/EDGE.md)): Caddy on one published port
+  (`TB_EDGE_PORT`, default 8099) that picks the service by Host name — `api.`, `sim.`,
+  `ha.` and `mqtt.` (WebSocket) — so one tunnel forward reaches everything. Deployed by
+  default; inside the stack containers keep using service names.
 - **control** — demo control logic: a thermostat that reads the room sensor and drives
   the boiler setpoint over the REST API.
 - **homeassistant** — Home Assistant (latest release image) on host port `TB_HA_PORT`
@@ -398,7 +404,7 @@ bin/tbctl test "-q -k controller"   # extra args narrow the run
 curl -s -X POST "http://localhost:8091/rapi/test?args=-q"   # same thing without tbctl
 ```
 
-Expected: `180 passed` — components, engine, scenario validation, REST API, MQTT mapping
+Expected: every test passing (`... passed, 0 failed`) — components, engine, scenario validation, REST API, MQTT mapping
 and payloads, the HA bridge discovery contract, Home Assistant manager, controller
 emulation, runtime agent (including route/OpenAPI parity), the runtime manager's
 dispatch table and help text, and the diagram layout.

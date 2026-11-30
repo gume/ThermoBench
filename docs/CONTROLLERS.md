@@ -72,7 +72,9 @@ heatpumpsn up` starts just that container.
 Any machine that can reach the broker (or the API) can host a controller:
 
 ```bash
-# on the controller host: speak MQTT, or REST against localhost:8081 through your tunnel
+# on the controller host: speak MQTT — mosquitto:1883 inside the stack, or
+# ws://mqtt.<domain>:8099/mqtt from outside (EDGE.md) — or REST against the API
+# through the tunnel: http://localhost:8081/api, or the door with a Host header
 # register it so the stack knows it is there, and refresh the heartbeat every minute
 curl -s -X POST http://localhost:8091/rapi/apps/register \
      -H 'Content-Type: application/json' \

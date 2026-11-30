@@ -11,6 +11,11 @@ and mixing them up is the usual source of confusion:
 | **container** | the process that serves dashboard + API | `bin/tbctl up` (docker) — once per host/boot |
 | **simulation** | the clock that advances the plant | `POST /api/sim/start` (or the dashboard button) — as often as you like |
 
+The dashboard is `http://sim.localhost:8099/` through the edge app (one tunnel
+forward, [EDGE.md](EDGE.md)) or `http://localhost:8081/` on the plain port. The
+`curl` examples here use the plain port; add `-H 'Host: sim.localhost'` and switch
+the port to reach the same API through the door.
+
 A fresh container loads its scenario from `TB_SCENARIO` and sits at `sim_time = 0` with
 `running: false`. Sensors already have their initial values and the dashboard already
 works: you can inspect the plant before a single step has run.

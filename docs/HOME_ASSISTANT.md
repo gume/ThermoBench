@@ -29,12 +29,16 @@ Home Assistant is published on `TB_HA_PORT` (default 8124) and the broker on
 both live in `config/tb.env` on the target. Deploy again (`bin/tbctl deploy
 homeassistant`) after changing a port.
 
-Home Assistant is then on `http://<host>:8124/`. Through a tunnel add one forward:
+Home Assistant is then reachable in two ways:
 
-```bash
-ssh -N -L 8081:localhost:8081 -L 8091:localhost:8091 -L 8124:localhost:8124 \
-    -p 6622 gume@<host>
-```
+| from | URL |
+|---|---|
+| a browser, through the edge (one forward: `-L 8099:localhost:8099`) | `http://ha.localhost:8099/` |
+| the plain published port | `http://localhost:8124/` (forward `-L 8124:localhost:8124`) |
+
+The edge is the `edge` app ([EDGE.md](EDGE.md)): it is what lets one tunnel forward
+reach Home Assistant, the dashboard and the runtime API. Everything below that talks
+to the API (`/rapi/ha/*`) goes through `bin/tbctl` or `localhost:8091` as usual.
 
 The app is started *by the runtime manager*: `bin/tbctl up` (or
 `POST /rapi/ha/start`) brings up the containers, and the runtime refuses to onboard
@@ -194,6 +198,10 @@ What it does:
 |---|---|---|
 | streamable HTTP | `http://localhost:8124/api/mcp` | stateless, one POST per JSON-RPC message — use this |
 | SSE (legacy) | `http://localhost:8124/mcp_server/sse` | only if your client needs SSE |
+
+Through the edge the same endpoints are `http://ha.localhost:8099/api/mcp` and
+`http://ha.localhost:8099/mcp_server/sse` — handy for a client on the machine that
+browses, since `host.docker.internal`-style URLs never leave your computer.
 
 Both need `Authorization: Bearer <token>`. The integration is created with
 `require_admin: true`, so the token must belong to an admin — the onboarded owner is.

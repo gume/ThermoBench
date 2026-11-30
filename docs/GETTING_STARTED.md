@@ -103,6 +103,21 @@ During development you may prefer the plain ports, which exist per app:
 ssh -N -L 8081:localhost:8081 -L 8091:localhost:8091 user@<target-ip>
 ```
 
+Which one to use depends on the client, and this holds for every page of these
+guides:
+
+| from | use | why |
+|---|---|---|
+| a browser | `http://sim.localhost:8099` (and the other names) | browsers resolve `*.localhost` to `127.0.0.1` on their own |
+| `curl`, scripts, `bin/tbctl` | `http://localhost:8081`, `:8091` | `curl`/`getent` on Linux and WSL do **not** resolve `*.localhost` |
+
+So the `curl` examples below use the plain ports, and everything you click on uses
+the names. With only the door forwarded, `curl` still works — pass the Host header:
+
+```bash
+curl -s -H 'Host: sim.localhost' http://localhost:8099/api/status
+```
+
 Port 8081 answers once the simulator app is deployed (§5); the runtime API on 8091
 is there from the start. Both are unauthenticated — keep the tunnel on localhost.
 
@@ -155,8 +170,10 @@ curl -s -X POST http://localhost:8091/rapi/refresh  # git pull + restart on the 
 Open the dashboard in your Windows browser through the tunnel:
 
 ```
-http://localhost:8081/
+http://sim.localhost:8099/
 ```
+
+(If you forwarded the plain ports instead: `http://localhost:8081/` — same page.)
 
 Or drive it via the REST API:
 
@@ -198,6 +215,11 @@ bin/tbctl apps                        # what exists, what is deployed, what runs
 bin/tbctl logs simulator 50           # container logs
 ```
 
+`edge` comes first: it is the single door, so from then on one forwarded port reaches
+the dashboard (`http://sim.localhost:8099/`), the runtime API
+(`http://api.localhost:8099/rapi/docs`) and anything else you add later. `bin/tbctl
+routes` shows the names and asks the door for each of them.
+
 Deploying fetches the app's source from GitHub into the service folder, builds its
 image and starts it. Same thing with `curl`:
 
@@ -212,7 +234,8 @@ Which apps and how they lean on each other: [APPS.md](APPS.md).
 - **`mqtt`**: our mosquitto broker on host port **1884** (`TB_MQTT_PORT`; 1883 is
   often taken). The simulator publishes `thermobench/demo_house/sensors/<comp>/<sensor>`
   every tick and accepts `thermobench/demo_house/control/<comp>/<ctrl>/set`. Try:
-  `mosquitto_sub -h <target-ip> -p 1884 -t 'thermobench/demo_house/sensors/#' -v`
+  `mosquitto_sub -h <target-ip> -p 1884 -t 'thermobench/demo_house/sensors/#' -v`,
+  or from a browser/JS client `ws://mqtt.localhost:8099/mqtt` ([EDGE.md](EDGE.md))
   - If the target already runs an MQTT broker on the host, skip this app and set
     `TB_MQTT_HOST=172.17.0.1` in `config/tb.env` (docker bridge gateway = the host) —
     the simulator then uses the host's broker.
@@ -248,11 +271,12 @@ bin/tbctl test                   # in remote mode: POST /rapi/test -> pytest in 
 bin/tbctl test "-q -k room_passive"
 ```
 
-Expected tail of the output: `180 passed`.
+Expected tail of the output: `... passed, 0 failed` (the suite grows; what matters
+is that nothing fails).
 
-After an update, `bin/api-smoke.sh` is the faster health check: 48 `curl` calls against
+After an update, `bin/api-smoke.sh` is the faster health check: `curl` calls against
 both APIs (stack, scenario build + upload, simulation control, MQTT, controller apps,
-screenshots, Home Assistant), no pytest and no ssh. It cleans up after itself and exits
+screenshots, Home Assistant, the single door), no pytest and no ssh. It cleans up after itself and exits
 non-zero on the first failure — see [API.md](API.md#the-smoke-script).
 
 ## 8. Explore the self-documenting API
@@ -262,7 +286,8 @@ stale:
 
 ```bash
 bin/tbctl docs                    # prints every documentation URL for your tunnel ports
-open http://localhost:8081/docs            # Swagger UI: try the calls in the browser
+open http://sim.localhost:8099/docs        # Swagger UI, in the browser, through the door
+open http://api.localhost:8099/rapi/docs   # the runtime API's Swagger UI
 curl -s http://localhost:8081/api/openapi.json | jq '.info.description'
 curl -s http://localhost:8081/api/component-types | jq '.types'
 curl -s http://localhost:8081/api/scenario/schema | jq '.properties | keys'
@@ -315,7 +340,7 @@ opens through a 30 s flush and tracks the 35 °C floor setpoint, the rooms warm 
 
 ## 10. Put it in Home Assistant
 
-Home Assistant is a app too. It runs next to the simulator, and a bridge turns every
+Home Assistant is an app too. It runs next to the simulator, and a bridge turns every
 simulated sensor and control into an HA entity.
 
 ```bash
@@ -323,15 +348,15 @@ simulated sensor and control into an HA entity.
 # the latest HA image is pulled on the first start
 bin/tbctl ha start
 
-# add one more forward to the tunnel, then
-ssh -N -L 8124:localhost:8124 -p 6622 gume@<host> &
 bin/tbctl ha status                         # reachable, not onboarded
 bin/tbctl ha onboard                        # owner "thermobench" + a long-lived token
 bin/tbctl ha run mqtt '{"broker":"mosquitto","port":1883}'   # add the MQTT integration
 bin/tbctl ha run bridge                     # push the entities now (it also does this every 10 s)
 ```
 
-Open <http://localhost:8124/> — device **ThermoBench heatpumpsn_house** with 18
+Open <http://ha.localhost:8099/> — you already have that forward, the door routes it
+(plain port alternative: `-L 8124:localhost:8124` and <http://localhost:8124/>). The
+device **ThermoBench heatpumpsn_house** has 18
 components (69 entities): room temperatures, boiler/radiator/floor/AC values as sensors,
 the boiler, pump, mixer and AC controls as `switch`/`number`/`button` entities. The
 boiler has two switches: `switch.thermobench_heatpumpsn_house_boiler1_on` (master, on the
