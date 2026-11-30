@@ -4,11 +4,16 @@ The Home Assistant HTTP API is replaced by a fake transport, so these tests desc
 the exact requests the runtime makes (onboarding, login flow, config flow) without a
 Home Assistant instance.
 """
+import importlib.util
 import json
+from pathlib import Path
 
 import pytest
 
 from runtime.ha import HEATPUMPSN_BLUEPRINT_REL, HaError, HaManager
+
+BRIDGE_PY = (Path(__file__).resolve().parents[1]
+             / "modules" / "homeassistant" / "bridge" / "bridge.py")
 
 BLUEPRINT = "blueprint:\n  name: HeatpumpsN heating keep-alive\n  domain: automation\n"
 
@@ -326,3 +331,53 @@ def test_mcp_check_rejects_a_bad_token(manager, fake):
     with pytest.raises(HaError) as exc:
         manager.mcp_check("not-a-token")
     assert "initialize" in str(exc.value)
+
+
+# ---- the bridge's discovery contract -------------------------------------------------
+@pytest.fixture(scope="module")
+def bridge():
+    """The discovery half of the HA bridge, imported straight from the module file."""
+    pytest.importorskip("paho.mqtt.client")
+    spec = importlib.util.spec_from_file_location("tb_ha_bridge", BRIDGE_PY)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.Bridge()
+
+
+@pytest.fixture
+def discovered(bridge, engine):
+    return bridge.entities(engine.describe_components(), engine.name)
+
+
+def test_bool_sensors_become_binary_sensors_with_json_payloads(bridge, engine, discovered):
+    """The simulator publishes bools as JSON, so the config must say true/false.
+
+    With str(True) ("True") every binary sensor stays "unknown" in Home Assistant.
+    """
+    comps = engine.describe_components()
+    bools = {(cid, s) for cid, c in comps.items()
+             for s, spec in c["sensors"].items() if spec["kind"] == "bool"}
+    assert bools, "the demo scenario must expose on/off sensors"
+    for cid, sname in sorted(bools):
+        cfg = discovered[f"homeassistant/binary_sensor/thermobench/"
+                         f"{engine.name}_{cid}_{sname}/config"]
+        assert cfg["payload_on"] == "true" and cfg["payload_off"] == "false"
+        assert cfg["state_topic"] == f"thermobench/{engine.name}/sensors/{cid}/{sname}"
+
+
+def test_momentary_controls_become_buttons(discovered, engine):
+    cfg = discovered[f"homeassistant/button/thermobench/{engine.name}_mixer1_pulse_open/config"]
+    assert cfg["command_topic"] == "thermobench/demo_house/control/mixer1/pulse_open/pulse"
+    assert cfg["payload_press"] == "1"
+
+
+def test_numeric_controls_become_numbers_with_the_spec_range(discovered):
+    cfg = discovered["homeassistant/number/thermobench/demo_house_boiler1_setpoint/config"]
+    assert cfg["command_topic"] == "thermobench/demo_house/control/boiler1/setpoint/set"
+    assert cfg["min"] < cfg["max"]
+    assert cfg["unit_of_measurement"] == "°C"
+
+
+def test_every_entity_hangs_off_one_device(discovered):
+    assert {cfg["device"]["name"] for cfg in discovered.values()} == \
+        {"ThermoBench demo_house"}
