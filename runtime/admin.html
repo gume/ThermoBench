@@ -33,6 +33,10 @@
        text-transform: uppercase; letter-spacing: .05em; }
   tr:last-child td { border-bottom: none; }
   td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  /* version numbers sit under their own heading: centred reads better than pushed
+     to the edge of the cell */
+  th.center, td.center { text-align: center; }
+  td.center { font-variant-numeric: tabular-nums; }
   code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
                 font-size: 12.5px; }
   .badge { display: inline-block; padding: 1px 7px; border-radius: 10px;
@@ -54,6 +58,8 @@
            cursor: pointer; }
   button:hover { border-color: var(--accent); color: #fff; }
   button:disabled { opacity: .5; cursor: default; }
+  button.mini { padding: 0 7px; font-size: 11.5px; margin-left: 4px; }
+  tr.off td { opacity: .72; }
   a { color: var(--accent); text-decoration: none; }
   a:hover { text-decoration: underline; }
   .links a { margin-right: 12px; font-size: 12.5px; }
@@ -93,11 +99,11 @@
   </section>
 
   <section class="wide">
-    <h2>Apps</h2>
+    <h2>Apps <span class="dim" id="apps-count" style="font-weight:400"></span></h2>
     <table>
       <thead>
-        <tr><th>app</th><th>kind</th><th>available</th><th>installed</th>
-            <th>state</th><th>version</th></tr>
+        <tr><th>app</th><th>kind</th><th class="center">available</th>
+            <th class="center">installed</th><th>state</th><th>status</th></tr>
       </thead>
       <tbody id="apps"><tr><td colspan="6" class="dim">loading…</td></tr></tbody>
     </table>
@@ -137,6 +143,8 @@ const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
 const num = (v, digits = 1) =>
   (typeof v === "number" && isFinite(v)) ? v.toFixed(digits) : (v ?? "–");
 const badge = (text, cls) => `<span class="badge ${cls}">${esc(text)}</span>`;
+// a deploy can take minutes (a build); keep its row showing that, and no second click
+const deploying = new Set();
 
 async function getJSON(url) {
   const r = await fetch(url, {cache: "no-store"});
@@ -177,18 +185,32 @@ async function refreshVersions() {
        <div class="value">${value}${hint ? ` <small>${esc(hint)}</small>` : ""}</div></div>`
   ).join("");
   $("apps").innerHTML = (v.apps || []).map((a) => {
-    let state = a.up_to_date === true ? badge("up to date", "ok")
-              : a.up_to_date === false ? badge("outdated", "warn")
-              : badge("not deployed", "dim");
-    if (a.deployed && a.state && a.state !== "running") state += " " + badge(a.state, "bad");
-    return `<tr>
+    let status = a.up_to_date === true ? badge("up to date", "ok")
+               : a.up_to_date === false ? badge("outdated", "warn")
+               : badge("not installed", "dim");
+    if (a.deployed && a.state && a.state !== "running") status += " " + badge(a.state, "bad");
+    if (!a.deployed) {
+      // the catalogue exists on the host without the code: one click fetches and builds
+      status += deploying.has(a.name)
+        ? " " + badge("installing…", "warn")
+        : ` <button class="mini" data-deploy="${esc(a.name)}"
+                 title="POST /rapi/apps/${esc(a.name)}/deploy">install</button>`;
+    }
+    return `<tr${a.deployed ? "" : ' class="off"'}>
       <td class="mono">${esc(a.name)}</td>
       <td class="dim">${esc(a.kind || "")}</td>
-      <td class="mono num">${esc(a.version || "–")}</td>
-      <td class="mono num">${esc(a.installed || "–")}</td>
-      <td class="dim">${esc(a.state || (a.deployed ? "–" : ""))}</td>
-      <td>${state}</td></tr>`;
+      <td class="mono center">${esc(a.version || "–")}</td>
+      <td class="mono center">${esc(a.installed || "–")}</td>
+      <td class="dim">${esc(a.deployed ? (a.state || "–") : "–")}</td>
+      <td>${status}</td></tr>`;
   }).join("") || `<tr><td colspan="6" class="dim">no apps</td></tr>`;
+  const known = (v.apps || []).length;
+  const running = (v.apps || []).filter((a) => a.deployed && a.state === "running").length;
+  $("apps-count").textContent =
+    `${running} running, ${deployed} deployed, ${known} known`;
+  for (const btn of document.querySelectorAll("button[data-deploy]")) {
+    btn.onclick = () => deployApp(btn.dataset.deploy, btn);
+  }
   $("btn-upgrade").disabled = stale.length === 0;
   $("btn-upgrade").title = stale.length
     ? `POST /rapi/upgrade for: ${stale.join(" ")}` : "nothing to upgrade";
@@ -274,6 +296,22 @@ async function refresh() {
     await refreshSim(sim);
     await refreshLogs();
   } catch (e) { toast(e.message); }
+}
+
+async function deployApp(name, btn) {
+  if (deploying.has(name)) return;
+  deploying.add(name);
+  btn.disabled = true;
+  btn.textContent = "installing…";
+  try {
+    const r = await fetch(`/rapi/apps/${encodeURIComponent(name)}/deploy`,
+                          {method: "POST", headers: {"Content-Type": "application/json"},
+                           body: "{}"});
+    const j = await r.json();
+    toast(j.ok ? `${name}: deployed` : `${name}: ${j.error || JSON.stringify(j).slice(0, 400)}`);
+  } catch (e) { toast(e.message); }
+  deploying.delete(name);
+  await refresh();
 }
 
 $("btn-refresh").onclick = () => refresh();

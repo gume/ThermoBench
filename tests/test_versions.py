@@ -153,3 +153,61 @@ def test_the_admin_page_needs_no_network_assets(client):
     assert "<script src" not in page
     assert "<link rel=\"stylesheet\"" not in page
     assert "https://" not in page
+
+
+# ---- the catalogue: apps that are known but not installed ------------------------
+def catalogue_sandbox(tmp_path):
+    """What a fresh install looks like: a manifest for every app, code for none of
+    them (install.sh installs the manifests, code arrives on deploy)."""
+    for name, version in (("simulator", "1.2.0"), ("edge", "1.1.0"),
+                          ("heatpumpsn", "1.0.0")):
+        d = tmp_path / "apps" / name
+        d.mkdir(parents=True)
+        (d / "app.json").write_text(json.dumps({
+            "name": name, "version": version, "kind": "service",
+            "compose": f"apps/{name}/docker-compose.yml",
+            "services": [name]}))
+    edge = tmp_path / "apps" / "edge"
+    (edge / "docker-compose.yml").write_text("services: {}\n")   # only edge has code
+    (tmp_path / "docker-compose.yml").write_text("services: {}\n")
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "apps.json").write_text(json.dumps({"deployed": ["edge"],
+                                                "versions": {"edge": "1.1.0"}}))
+    return tmp_path
+
+
+def test_every_known_app_is_listed_even_without_its_code(tmp_path):
+    app = create_app(tb_home=catalogue_sandbox(tmp_path), mode="offline",
+                     sim_url="http://127.0.0.1:9", shot_url="", apps=["edge"])
+    app.config["TESTING"] = True
+    with app.test_client() as c:
+        apps = {a["name"]: a for a in c.get("/rapi/apps").get_json()["apps"]}
+    assert sorted(apps) == ["edge", "heatpumpsn", "simulator"]
+    # a catalogue entry has a version to offer and nothing installed
+    assert apps["heatpumpsn"]["version"] == "1.0.0"
+    assert apps["heatpumpsn"]["deployed"] is False
+    assert apps["heatpumpsn"]["installed"] is None
+
+
+def test_the_versions_report_counts_catalogue_entries_as_not_installed(tmp_path):
+    app = create_app(tb_home=catalogue_sandbox(tmp_path), mode="offline",
+                     sim_url="http://127.0.0.1:9", shot_url="", apps=["edge"])
+    app.config["TESTING"] = True
+    with app.test_client() as c:
+        report = c.get("/rapi/versions").get_json()
+    by_name = {a["name"]: a for a in report["apps"]}
+    assert by_name["edge"]["up_to_date"] is True
+    assert by_name["simulator"]["up_to_date"] is None      # not installed, not stale
+    assert report["stale"] == []
+
+
+def test_a_catalogue_entry_is_told_apart_from_a_deployed_app(tmp_path):
+    """The folder exists in both cases; only the declared compose file tells."""
+    from runtime.agent import app_needs_code
+    home = catalogue_sandbox(tmp_path)
+    edge = {"compose": "apps/edge/docker-compose.yml"}
+    heatpumpsn = {"compose": "apps/heatpumpsn/docker-compose.yml"}
+    assert app_needs_code(home, edge) is False             # compose file is there
+    assert app_needs_code(home, heatpumpsn) is True        # manifest only
+    assert app_needs_code(home, {}) is False               # nothing declared

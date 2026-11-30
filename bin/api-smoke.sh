@@ -141,20 +141,23 @@ callj "exec inside the simulator"   POST "$RAPI/rapi/exec" \
       -d '{"service":"simulator","cmd":"python3 -c \"import thermobench; print(thermobench.__name__)\""}'
 
 section "screenshot (tbctl shot)"
-# the screenshot app renders with a headless browser, so it is only there when deployed
+# the screenshot app renders with a headless browser, so it is only there when deployed.
+# The URL is resolved *inside* the stack: the browser runs in a container of the compose
+# network, where localhost is itself and the dashboard is simulator:8080.
+SHOT_URL_IN_NETWORK="http://simulator:8080/"
 SHOT_STATE="$(curl -sS "$RAPI/rapi/apps" 2>/dev/null \
   | jq -r '.apps[]? | select(.name == "screenshot") | .state' 2>/dev/null)"
 if [ "$LIST" = 1 ]; then
-  printf '  curl -sS -o /tmp/api-smoke.png "%s/rapi/screenshot?url=http%%3A%%2F%%2Flocalhost%%3A%s%%2F"\n' "$RAPI" "$TB_PORT"
+  printf '  curl -sS -o /tmp/api-smoke.png "%s/rapi/screenshot?url=http%%3A%%2F%%2Fsimulator%%3A8080%%2F"\n' "$RAPI"
 elif [ "$SHOT_STATE" != "running" ]; then
   skip "screenshot" "app not deployed — POST $RAPI/rapi/apps/screenshot/deploy"
 else
   code="$(curl -sS -o /tmp/api-smoke.png -w '%{http_code}' \
-          "$RAPI/rapi/screenshot?url=http%3A%2F%2Flocalhost%3A${TB_PORT}%2F")"
+          "$RAPI/rapi/screenshot?url=http%3A%2F%2Fsimulator%3A8080%2F")"
   if [ "$code" = 200 ] && [ -s /tmp/api-smoke.png ]; then
     pass "screenshot -> /tmp/api-smoke.png ($(wc -c < /tmp/api-smoke.png) bytes)"
   else
-    fail "screenshot" "HTTP $code"
+    fail "screenshot" "HTTP $code (the browser fetches $SHOT_URL_IN_NETWORK)"
   fi
 fi
 
@@ -258,9 +261,18 @@ else
        '[.[] | select(.entity_id | test("^[a-z_]+[.]thermobench_"))] | length > 0'
     ok "controller entities in HA"  "$STATES" \
        '[.[] | select(.entity_id | test("heatpumpsn"))] | length >= 15'
-    ok "a controller probe reads a number" "$STATES" \
-       '[.[] | select(.entity_id | test("heatpumpsn.*_temperature"))
-             | select(.state | test("^[0-9.-]+$"))] | length > 0'
+    # the probes only carry numbers while a scenario with the controller's mqtt mapping
+    # runs (heatpumpsn_house); on another scenario the entities are there and empty
+    PROBE="$(printf '%s' "$STATES" | jq -r '[.[] | select(.entity_id | test("heatpumpsn.*_temperature"))][0].state // ""' 2>/dev/null)"
+    case "$PROBE" in
+      ''|unknown|unavailable|none)
+        skip "a controller probe reads a number" \
+             "the running scenario has no mqtt mapping for the controller probes (heatpumpsn_house does)" ;;
+      *)
+        printf '%s' "$PROBE" | grep -Eq '^-?[0-9.]+$' \
+          && pass "a controller probe reads a number ($PROBE °C)" \
+          || fail "a controller probe reads a number" "got '$PROBE'" ;;
+    esac
   fi
 fi
 

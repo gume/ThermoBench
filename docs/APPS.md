@@ -29,11 +29,18 @@ bin/tbctl app homeassistant deploy  # one app
 bin/tbctl apps                      # what is available, what is deployed, what runs
 ```
 
+`install.sh` installs every app's **manifest and nothing else**, a few KB per app, so a
+fresh host already lists everything it could install (`bin/tbctl apps`, the admin page)
+with its version and without its code. Deploying is what brings the code: the agent
+sees that the compose file the manifest declares is missing and fetches the source.
+Nothing to configure, and no app is half-known.
+
 Deploying does four things, in order:
 
-1. **fetch the source** if the app is not in the service folder yet — the agent
-   downloads `TB_REPO` once, caches it under `.cache/src/<branch>/` and copies
-   `apps/<name>/` plus the files listed in its `app.json`;
+1. **fetch the source** if the app's code is not in the service folder yet — the agent
+   looks for the compose file the manifest declares, so a catalogue-only folder counts
+   as absent, downloads `TB_REPO` once, caches it under `.cache/src/<branch>/` and
+   copies `apps/<name>/` plus the files listed in its `app.json`;
 2. **record it** in `state/apps.json`, the deployed set;
 3. **build** the images of the deployed set (`docker compose build`);
 4. **start** the app's compose profile.

@@ -155,6 +155,19 @@ def _truthy(value) -> bool:
     return str(value).lower() in ("1", "true", "yes", "on")
 
 
+def app_needs_code(tb_home, manifest: dict | None) -> bool:
+    """Is this app a catalogue entry without its code on the host?
+
+    `install.sh` drops every app's `app.json` into the service folder so the list of
+    installable apps is complete, which means a folder existing is not proof that the
+    code is here: the manifest says which compose file it needs, so look for that.
+    """
+    compose = str((manifest or {}).get("compose") or "")
+    if not compose:
+        return False
+    return not (Path(tb_home) / compose).exists()
+
+
 def agent_spec(tb_home, mode: str) -> dict:
     """OpenAPI 3.0 description of the runtime agent API."""
 
@@ -895,10 +908,20 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
         return True
 
     def ensure_app_source(name: str, refresh: bool = False) -> dict:
-        """Make apps/<name> and the files its manifest declares exist locally."""
+        """Make apps/<name> and the files its manifest declares exist locally.
+
+        The installer drops every app's `app.json` into the service folder so the
+        catalogue is complete, but that is a manifest without code: an app whose
+        declared compose file is not here yet still has to be fetched.
+        """
         notes = []
         made = []
-        if app_dir(name) is None or refresh:
+        declared = manifest(name) or {}
+        needs_code = app_needs_code(TB_HOME, declared)
+        # a catalogue entry is a folder with only app.json in it, so an existing
+        # folder is not proof that the code is here: merge instead of skipping
+        merge = refresh or needs_code
+        if app_dir(name) is None or merge:
             root, note = fetch_source(refresh=refresh)
             notes.append(note)
             if root is None:
@@ -906,7 +929,7 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
             cand = root / "apps" / name
             if not cand.is_dir():
                 return {"ok": False, "error": f"app '{name}' is not in {app.config['REPO']}"}
-            if copy_source(cand, TB_HOME / "apps" / name, refresh):
+            if copy_source(cand, TB_HOME / "apps" / name, merge):
                 made.append(f"apps/{name}")
         meta = manifest(name)
         if meta is None:
@@ -921,7 +944,7 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
                     src = root / rel
                     if not src.exists():
                         continue
-                    if copy_source(src, TB_HOME / rel, refresh):
+                    if copy_source(src, TB_HOME / rel, merge):
                         made.append(rel)
         fix_tree_perms()
         return {"ok": True, "app": name, "copied": made,
@@ -1223,6 +1246,8 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
             stack = {"ok": bool(states) or not deployed_apps(),
                      "containers": [{"service": s, **v} for s, v in sorted(states.items())]}
         return jsonify({"ok": True, "mode": app.config["MODE"], "apps": deployed_apps(),
+                        "tb_home": str(TB_HOME),
+                        "host_dir": app.config.get("HOST_PROJECT_DIR") or "",
                         "stack": stack, "simulator": sim_probe()})
 
     @app.get("/rapi/logs")

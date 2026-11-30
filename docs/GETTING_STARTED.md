@@ -331,7 +331,7 @@ open http://localhost:8090/rapi/admin
 | panel | shows |
 |---|---|
 | Runtime | the runtime's own version and branch, and for every app the version the code offers, the version installed, and whether it is stale |
-| Apps | available vs deployed, per-app container state, the external registry |
+| Apps | every app the host knows: running, installed but stopped, and **not installed** with an *install* button that fetches and builds it |
 | Simulation | the live parameters of the running simulation |
 | Containers | what is running in the stack right now |
 | Events | what happened, with wall-clock and simulation time (`/api/history`) |

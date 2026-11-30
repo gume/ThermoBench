@@ -104,6 +104,20 @@ install_owned docker-compose.runtime.yml
 install_owned docs
 install_owned config/tb.env.example
 
+# ---- 4b. the app catalogue ------------------------------------------------------
+# Only the manifests, a few KB each: they are what /rapi/apps and the admin page list,
+# so a fresh deployment shows every app it *could* install instead of only the ones it
+# already has. The code of an app still arrives when it is deployed, and an app that
+# is already here keeps its sources - only its app.json is refreshed, which is how a
+# new version becomes visible to `POST /rapi/upgrade`.
+for manifest in "$src"/apps/*/app.json; do
+  [ -f "$manifest" ] || continue
+  app_name="$(basename "$(dirname "$manifest")")"
+  mkdir -p "apps/$app_name"
+  cp -f "$manifest" "apps/$app_name/app.json"
+done
+log "app catalogue: $(ls -d apps/*/ 2>/dev/null | wc -l | tr -d ' ') apps known"
+
 write_env() {
   cat > config/tb.env <<EOF
 # ThermoBench config on this host (git-ignored, created by install.sh).
