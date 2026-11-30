@@ -43,5 +43,10 @@ bin/tbctl install
 bin/tbctl up
 
 echo "[install] done."
-echo "[install] dashboard/API: http://<this-host>:${TB_PORT:-8080}/  (TB_PORT in config/tb.env)"
-echo "[install] manage with:     cd $TB_HOME && bin/tbctl {status|logs|restart|down|refresh}"
+echo "[install] dashboard/API:   http://<this-host>:${TB_PORT:-8080}/  (TB_PORT in config/tb.env)"
+echo "[install] runtime API:     http://<this-host>:${TB_RUNTIME_PORT:-8090}/rapi/health"
+echo "[install] from your dev machine, tunnel the runtime port and use the API:"
+echo "[install]   ssh -N -L ${TB_RUNTIME_PORT:-8090}:localhost:${TB_RUNTIME_PORT:-8090} <host>   # or your own tunnel"
+echo "[install]   bin/tbctl rapi status | files?path= | logs?service=simulator | shot http://localhost:${TB_PORT:-8080}/ out.png"
+echo "[install]   bin/tbctl push-api        # push this code over HTTP (no git needed), then restart"
+echo "[install] manage locally:    cd $TB_HOME && bin/tbctl {status|logs|restart|down|refresh}"

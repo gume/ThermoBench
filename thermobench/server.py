@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 from pathlib import Path
 
 from flask import Flask, send_from_directory
@@ -66,6 +67,9 @@ def main(argv=None) -> int:
         mqtt = {"host": args.mqtt_host, "port": args.mqtt_port, "prefix": args.mqtt_prefix,
                 "username": args.mqtt_username, "password": args.mqtt_password}
     app = create_app(args.scenario, mqtt=mqtt, autostart=args.autostart)
+    pid_file = os.environ.get("TB_PID_FILE")
+    if pid_file:
+        Path(pid_file).write_text(str(os.getpid()))
     log.info("serving dashboard on http://%s:%d/ (scenario: %s)",
              args.host, args.port, args.scenario)
     app.run(host=args.host, port=args.port, threaded=True)

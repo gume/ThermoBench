@@ -25,6 +25,16 @@
 #   tunnel           ssh -L $TB_PORT:localhost:$TB_PORT (needs TB_HOST)
 #   ssh [cmd]        open a shell (or run cmd) in the remote service folder
 #   api <path>       curl the simulator REST API (via tunnel or remote curl)
+#
+# Tunnel workflow (no ssh needed for code transfer): tunnel the runtime agent
+# port, e.g.  ssh -N -L 8090:localhost:8090 $TB_HOST   (or your own tunnel), then
+#   rapi <path> [curl-args...]   call the runtime API: status, logs?service=..,
+#                                files?path=.., file?path=..&download=1, exec ...
+#   push-api [--no-restart]      push this folder as tar.gz over HTTP to the
+#                                runtime API (/rapi/upload-tar), then restart
+#   shot <url> <out.png>         screenshot of a page via the runtime API
+#   ratest [pytest-args]         run the test suite ON THE REMOTE HOST
+#                                (POST /rapi/test, inside the simulator container)
 set -euo pipefail
 
 TB_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -38,6 +48,7 @@ if [ -f "$TB_HOME/config/tb.env" ]; then . "$TB_HOME/config/tb.env"; fi
 : "${TB_SSH_PORT:=22}"
 : "${TB_SSH_KEY:=}"
 : "${TB_PORT:=8080}"
+: "${TB_RUNTIME_PORT:=8090}"
 : "${TB_SCENARIO:=scenarios/demo_house.yaml}"
 : "${TB_MODULES:=}"
 : "${TB_EXTRA_REPOS:=}"
@@ -128,11 +139,21 @@ cmd_up() {
       [ -d "$TB_HOME/.venv" ] || cmd_install
       [ -z "$TB_MODULES" ] || log "WARN: modules need docker; starting simulator only (venv mode)"
       mkdir -p "$TB_HOME/.run"
-      (cd "$TB_HOME" && nohup "$TB_HOME/.venv/bin/python" -m thermobench.server \
+      # setsid: fully detach so the daemon survives this shell's process group
+      (cd "$TB_HOME" && TB_PID_FILE="$TB_HOME/.run/simulator.pid" \
+        setsid nohup "$TB_HOME/.venv/bin/python" -m thermobench.server \
         --scenario "$TB_SCENARIO" --host 0.0.0.0 --port "$TB_PORT" \
-        > "$TB_HOME/.run/simulator.log" 2>&1 & echo $! > "$TB_HOME/.run/simulator.pid")
+        > "$TB_HOME/.run/simulator.log" 2>&1 < /dev/null & echo $! > "$TB_HOME/.run/simulator.pid")
+      # runtime agent stays up so the runtime API (push/logs/files/shots) works in venv mode too
+      if ! { [ -f "$TB_HOME/.run/agent.pid" ] && kill -0 "$(cat "$TB_HOME/.run/agent.pid")" 2>/dev/null; }; then
+        (cd "$TB_HOME" && TB_HOME="$TB_HOME" TB_AGENT_MODE=venv RUNTIME_PORT="$TB_RUNTIME_PORT" \
+          TB_PID_FILE="$TB_HOME/.run/agent.pid" \
+          SIM_URL="http://localhost:$TB_PORT" SHOT_URL="" \
+          setsid nohup "$TB_HOME/.venv/bin/python" runtime/agent.py \
+          > "$TB_HOME/.run/agent.log" 2>&1 < /dev/null & echo $! > "$TB_HOME/.run/agent.pid")
+      fi
       sleep 1
-      log "simulator pid $(cat "$TB_HOME/.run/simulator.pid") listening on port $TB_PORT"
+      log "simulator pid $(cat "$TB_HOME/.run/simulator.pid") on port $TB_PORT; runtime API on port $TB_RUNTIME_PORT (pid $(cat "$TB_HOME/.run/agent.pid"))"
       tail -n 5 "$TB_HOME/.run/simulator.log" || true
       ;;
   esac
@@ -145,7 +166,7 @@ cmd_down() {
       if [ -f "$TB_HOME/.run/simulator.pid" ]; then
         kill "$(cat "$TB_HOME/.run/simulator.pid")" 2>/dev/null || true
         rm -f "$TB_HOME/.run/simulator.pid"
-        log "simulator stopped"
+        log "simulator stopped (runtime agent on port $TB_RUNTIME_PORT keeps running; stop it with: kill \$(cat $TB_HOME/.run/agent.pid))"
       fi
       ;;
   esac
@@ -240,8 +261,45 @@ cmd_api() {
   fi
 }
 
+# ---- tunnel workflow (runtime API via localhost:$TB_RUNTIME_PORT) ---------------
+cmd_rapi() {
+  local path="${1:-health}"; shift || true
+  curl -sS "http://localhost:$TB_RUNTIME_PORT/rapi/$path" "$@"
+}
+
+cmd_push_api() {
+  log "pushing code (tar.gz over HTTP) to runtime API at localhost:$TB_RUNTIME_PORT/rapi/upload-tar"
+  local excl=(--exclude .git --exclude .venv --exclude .run --exclude __pycache__
+              --exclude '*.pyc' --exclude .pytest_cache --exclude config/tb.env
+              --exclude modules.d --exclude volumes)
+  tar cz -C "$TB_HOME" "${excl[@]}" . \
+    | curl -sS -X POST --data-binary @- -H 'Content-Type: application/gzip' \
+        "http://localhost:$TB_RUNTIME_PORT/rapi/upload-tar"
+  echo
+  if [ "${1:-}" != "--no-restart" ]; then
+    log "restarting the stack on the runtime host"
+    curl -sS -X POST "http://localhost:$TB_RUNTIME_PORT/rapi/restart"
+    echo
+  fi
+}
+
+cmd_shot() {
+  local url="${1:-http://localhost:$TB_PORT/}"
+  local out="${2:-shot.png}"
+  curl -sS -G "http://localhost:$TB_RUNTIME_PORT/rapi/screenshot" \
+    --data-urlencode "url=$url" --data-urlencode "full=${3:-0}" -o "$out" \
+    && log "screenshot saved to $out"
+}
+
+cmd_ratest() {
+  local args="${1:-}"
+  log "running tests on the remote host (via runtime API)..."
+  curl -sS -X POST "http://localhost:$TB_RUNTIME_PORT/rapi/test${args:+?args=$args}"
+  echo
+}
+
 cmd_help() {
-  sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  awk 'NR>1 && /^#/ {sub(/^# ?/, ""); print; next} NR>1 {exit}' "${BASH_SOURCE[0]}"
   echo "config: $TB_HOME/config/tb.env   mode: $MODE   target: ${TB_HOST:-<local>}"
 }
 
@@ -261,6 +319,10 @@ case "$cmd" in
   tunnel) cmd_tunnel ;;
   ssh) cmd_ssh "$@" ;;
   api) cmd_api "$@" ;;
+  rapi) cmd_rapi "$@" ;;
+  push-api) cmd_push_api "$@" ;;
+  shot) cmd_shot "$@" ;;
+  ratest) cmd_ratest "$@" ;;
   help|--help|-h) cmd_help ;;
   *) die "unknown command '$cmd' (try: bin/tbctl help)" ;;
 esac

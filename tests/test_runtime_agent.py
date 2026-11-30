@@ -1,0 +1,118 @@
+"""Tests for the L0 runtime agent (file API, upload, upload-tar, safety)."""
+import io
+import tarfile
+
+import pytest
+
+from runtime.agent import create_app
+
+
+@pytest.fixture
+def sandbox(tmp_path):
+    (tmp_path / "scenarios").mkdir()
+    (tmp_path / "scenarios" / "demo.yaml").write_text("name: x\n")
+    (tmp_path / "thermobench").mkdir()
+    (tmp_path / "thermobench" / "__init__.py").write_text("# pkg\n")
+    (tmp_path / "secret.txt").write_text("hello world\n")
+    return tmp_path
+
+
+@pytest.fixture
+def client(sandbox):
+    app = create_app(tb_home=sandbox, mode="venv",
+                     sim_url="http://127.0.0.1:9", shot_url="")
+    app.config["TESTING"] = True
+    with app.test_client() as c:
+        yield c
+
+
+def test_health(client, sandbox):
+    j = client.get("/rapi/health").get_json()
+    assert j["ok"] is True
+    assert j["mode"] == "venv"
+    assert j["tb_home"] == str(sandbox)
+
+
+def test_status_venv_mode(client):
+    r = client.get("/rapi/status")
+    j = r.get_json()
+    assert j["ok"] is True
+    assert j["mode"] == "venv"
+    assert "processes" in j["stack"]
+    assert "error" in j["simulator"]  # sim_url unreachable in tests
+
+
+def test_files_listing_and_read(client, sandbox):
+    j = client.get("/rapi/files?path=").get_json()
+    names = [e["name"] for e in j["entries"]]
+    assert "scenarios" in names and "secret.txt" in names
+
+    j = client.get("/rapi/files?path=scenarios").get_json()
+    assert j["entries"][0]["name"] == "demo.yaml"
+
+    r = client.get("/rapi/file?path=secret.txt")
+    j = r.get_json()
+    assert j["content"] == "hello world\n"
+
+    r = client.get("/rapi/file?path=secret.txt&download=1")
+    assert r.status_code == 200
+    assert r.data == b"hello world\n"
+
+
+def test_path_traversal_blocked(client):
+    assert client.get("/rapi/file?path=../outside.txt").status_code == 403
+    assert client.get("/rapi/file?path=/etc/passwd").status_code in (403, 404)
+    assert client.get("/rapi/files?path=../../..").status_code == 403
+    assert client.post("/rapi/upload?path=../evil.txt", data=b"x").status_code == 403
+
+
+def test_upload_and_missing(client):
+    r = client.post("/rapi/upload?path=newdir/a.txt", data=b"abc")
+    assert r.get_json()["ok"] is True
+    assert (client.application.config["TB_HOME"] / "newdir" / "a.txt").read_bytes() == b"abc"
+    assert client.get("/rapi/file?path=missing.txt").status_code == 404
+
+
+def test_upload_tar_roundtrip(client, sandbox):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, content in [("pkg/mod.py", b"print(1)\n"), ("pkg/sub/deep.py", b"x=2\n")]:
+            ti = tarfile.TarInfo(name)
+            ti.size = len(content)
+            tf.addfile(ti, io.BytesIO(content))
+        # malicious members must be skipped
+        evil = tarfile.TarInfo("../evil.txt")
+        evil.size = 3
+        tf.addfile(evil, io.BytesIO(b"bad"))
+    r = client.post("/rapi/upload-tar", data=buf.getvalue(),
+                    content_type="application/gzip")
+    j = r.get_json()
+    assert j["ok"] is True
+    assert j["files_written"] == 2
+    assert (sandbox / "pkg" / "mod.py").read_bytes() == b"print(1)\n"
+    assert (sandbox / "pkg" / "sub" / "deep.py").exists()
+    assert not (sandbox.parent / "evil.txt").exists()
+
+
+def test_upload_tar_rejects_non_tar(client):
+    r = client.post("/rapi/upload-tar", data=b"not a tar")
+    assert r.status_code == 400
+
+
+def test_screenshot_503_without_module(client):
+    r = client.get("/rapi/screenshot?url=http://localhost:8080/")
+    assert r.status_code == 503
+
+
+def test_rapi_test_reports_failure_without_docker(sandbox):
+    # docker mode but no docker binary on this machine -> clean error, not a crash
+    app = create_app(tb_home=sandbox, mode="docker", sim_url="http://127.0.0.1:9", shot_url="")
+    app.config["TESTING"] = True
+    with app.test_client() as c:
+        r = c.post("/rapi/test")
+        assert r.status_code == 500
+        assert r.get_json()["ok"] is False
+
+
+def test_logs_404_when_missing(client):
+    assert client.get("/rapi/logs?service=nope").status_code == 404

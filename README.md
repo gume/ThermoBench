@@ -1,0 +1,270 @@
+# ThermoBench
+
+A home heating/cooling simulator for testing and demoing your own house setup.
+
+- **L1 — simulation core** (`thermobench/`): a tick-based engine running a scenario of
+  connected components (boiler, pump, three-way mixer, radiators, floor heating, AC
+  unit, rooms). Web dashboard + REST API + optional MQTT.
+- **L0 — runtime environment** (`Dockerfile`, `docker-compose.yml`, `install.sh`,
+  `bin/tbctl`, `runtime/`, `modules/`): installable on a headless host with one
+  `curl | sh` command, containerized (docker) or virtualenv fallback, everything
+  confined to one service folder, manageable from your dev machine through a tunnel.
+
+Repo: https://github.com/gume/ThermoBench
+
+New here? Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
+
+## Architecture
+
+```
+ dev machine (this repo, WSL)                headless target host (docker)
+ ┌──────────────────────────┐   tunnel/ssh   ┌──────────────────────────────────────┐
+ │ bin/tbctl                │ ─────────────► │ ~/thermobench  (service folder)      │
+ │  push-api ── HTTP tar ──►│  localhost:    │  ┌─────────────┐  ┌──────────────┐  │
+ │  rapi/shot/ratest ◄──────┼── 8090 ──────► │  │ runtime     │  │ simulator    │  │
+ │  git push (optional)     │                │  │ agent       │──│ (dashboard + │  │
+ │  scp/rsync (optional)    │── ssh ────────►│  │ /rapi/*     │  │  REST + MQTT)│  │
+ └──────────────────────────┘                │  └─────────────┘  └──────┬───────┘  │
+                                             │        docker.sock ▲         │       │
+                                             │  modules (profiles): mqtt,   │       │
+                                             │  control, homeassistant,     │       │
+                                             │  screenshot ◄────────────────┘       │
+                                             └──────────────────────────────────────┘
+```
+
+Everything on the target lives inside the service folder (`~/thermobench` by
+default). Nothing is installed on the host OS: docker mode builds images and runs
+containers; without docker, `bin/tbctl` uses a python virtualenv inside the folder.
+
+## Repository layout
+
+```
+├── install.sh                 # one-line installer for the target host (curl | sh)
+├── Dockerfile                 # simulator image (python + deps, tests included)
+├── docker-compose.yml         # simulator + runtime agent services
+├── docker-entrypoint.sh       # container entrypoint (env-configured)
+├── bin/tbctl                  # runtime manager (local + remote + tunnel workflows)
+├── config/tb.env.example      # all runtime settings (copy to config/tb.env)
+├── thermobench/               # L1 simulation core (python package)
+│   ├── engine.py              #   tick loop, wiring, live mode, restart, history
+│   ├── component.py           #   Component base, ports, controls/sensors/params, registry
+│   ├── scenario.py            #   scenario YAML loading + validation
+│   ├── api.py / server.py     #   REST API + dashboard server
+│   ├── mqtt_bridge.py         #   optional MQTT publish/subscribe
+│   ├── cli.py                 #   headless runner
+│   ├── components/            #   boiler, pump, mixer, radiator, floor, ac, room
+│   └── static/                #   web dashboard (index.html, app.js, style.css)
+├── runtime/                   # L0 runtime agent (management/debug API, /rapi/*)
+├── modules/                   # optional containers, enabled selectively via profiles
+│   ├── mqtt/                  #   eclipse-mosquitto broker
+│   ├── control/               #   demo thermostat driving the boiler via REST
+│   ├── homeassistant/         #   Home Assistant
+│   └── screenshot/            #   headless-chromium screenshot service
+├── scenarios/demo_house.yaml  # demo two-room house
+├── tests/                     # pytest suite (runs on the remote host, see below)
+└── docs/GETTING_STARTED.md    # install remote runtime, connect, run features
+```
+
+## Quick start (local, dev machine)
+
+```bash
+git clone https://github.com/gume/ThermoBench.git && cd ThermoBench
+bin/tbctl install          # docker if available, otherwise .venv inside this folder
+bin/tbctl up               # simulator on :8080, runtime API on :8090
+# dashboard: http://localhost:8080/    API: http://localhost:8080/api/status
+bin/tbctl down
+```
+
+Headless run without the web server:
+
+```bash
+python3 -m thermobench.cli --scenario scenarios/demo_house.yaml --steps 720 --set boiler1.setpoint=70
+```
+
+## Installing and connecting to the remote runtime
+
+See [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) for the full walkthrough.
+In short:
+
+```bash
+# 1. on the headless host (has docker):
+curl -sL https://raw.githubusercontent.com/gume/ThermoBench/main/install.sh | sh
+#    -> clones into ~/thermobench, builds images, starts simulator (:8080) + runtime agent (:8090)
+
+# 2. from the dev machine, open a tunnel to the given IP:port:
+ssh -N -L 8080:localhost:8080 -L 8090:localhost:8090 user@<remote-ip>
+
+# 3. verify and use:
+bin/tbctl rapi health                 # runtime API via localhost:8090
+curl -s http://localhost:8080/api/status
+```
+
+Code transfer to the remote (pick one; none of them install anything on either host):
+
+| method | command | notes |
+|---|---|---|
+| HTTP push through the tunnel (default workflow) | `bin/tbctl push-api` | tar.gz → `POST /rapi/upload-tar`, then restarts the stack. No git, no ssh needed |
+| ssh/rsync | `bin/tbctl sync` / `bin/tbctl deploy` | needs `TB_HOST` in `config/tb.env` |
+| git (optional) | `git push` then `POST /rapi/refresh` | remote does `git pull` + restart |
+
+## Running the simulation
+
+- Dashboard: `http://<host>:8080/` — component cards with live sensors, control
+  widgets (toggles, setpoints, mixer pulse buttons), editable internal params,
+  temperature chart, connection list, Start/Stop/Restart/Step buttons.
+- Live mode: `POST /api/sim/start` (background thread ticks every `tick_interval`
+  real seconds, advancing `dt` sim-seconds; time scale = `dt/tick_interval`).
+  Stop with `POST /api/sim/stop`. `POST /api/sim/restart` reloads the scenario file
+  and resets state. `POST /api/sim/step {"steps": N, "dt": S}` advances manually.
+- REST API (prefix `/api`): `status`, `sim/start|stop|restart|step`, `scenario`,
+  `connections`, `components`, `components/<id>` (+ `/sensors`, `/controls`,
+  `/controls/<name>` POST, `/params`, `/params/<name>` GET/POST/PUT), `controls`
+  (bulk POST), `sensors` (flat), `state`, `history`.
+- MQTT (optional, `--mqtt-host` / enabled by the `mqtt` module):
+  publish `{prefix}/{sim}/sensors/{comp}/{sensor}` + `{prefix}/{sim}/time`;
+  subscribe `{prefix}/{sim}/control/{comp}/{ctrl}/set`, `.../param/{comp}/{p}/set`,
+  `{prefix}/{sim}/sim/{start|stop|restart|step}`.
+
+### Scenario format
+
+YAML file (see [scenarios/demo_house.yaml](scenarios/demo_house.yaml)):
+
+```yaml
+name: demo_house
+time: {dt: 5, tick_interval: 1.0, max_dt: 10, history: 7200}
+weather: {outdoor_temp: -2.0}          # default ambient for rooms
+components:
+  - id: boiler1
+    type: boiler                        # type from the component registry
+    params: {rated_power_kw: 24.0}      # internal tunables: get/set/monitor
+    controls: {on: true, setpoint: 65.0}  # writable via API/MQTT/dashboard
+connections:
+  - {from: boiler1.supply_temp, to: mixer1.hot_temp}   # output -> input
+  - {from: rad_living.heat_kw, to: living.heat_kw}      # fan-in: room sums heats
+```
+
+Each tick the engine feeds every input port from the previous tick's output
+snapshot (parallel update), then calls `step(dt, inputs)` on every component.
+Input ports declare how multiple connections merge: `sum` (e.g. room heat), `average`
+(e.g. boiler return), `last`.
+
+### Components (starter kit)
+
+| type | controls | sensors | main params | ports |
+|---|---|---|---|---|
+| `boiler` | `on`, `setpoint` | `supply_temp`, `tank_temp`, `burner_on`, `power_kw`, `energy_kwh` | `rated_power_kw`, `tank_l`, `hysteresis_c`, `max_temp_c` | in: `return_temp`, `flow`; out: `supply_temp` |
+| `pump` | `on` | `flow`, `running`, `power_w`, `energy_kwh` | `rated_flow_lpm`, `ramp_s`, `power_w` | out: `flow` |
+| `mixer` | `pulse_open`, `pulse_close` (momentary) | `position`, `supply_temp` | `pulse_rate`, `lag_s` | in: `hot_temp`, `cold_temp`; out: `supply_temp` |
+| `radiator` | — | `heat_kw`, `return_temp`, `mean_temp` | `rated_power_kw`, `nominal_delta_t`, `exponent` | in: `supply_temp`, `flow`, `room_temp`; out: `return_temp`, `heat_kw` |
+| `floor` | — | `heat_kw`, `slab_temp`, `return_temp` | `slab_capacity_kj_per_k`, `pipe_ua_w_per_k`, `floor_ua_w_per_k` | in: `supply_temp`, `flow`, `room_temp`; out: `return_temp`, `heat_kw` |
+| `ac` | `on`, `mode` (`heat`/`off`), `setpoint` | `heat_kw`, `elec_kw`, `running`, `energy_kwh` | `rated_heat_kw`, `cop`, `hysteresis_c`, `lag_s` | in: `room_temp`; out: `heat_kw` |
+| `room` | `setpoint` | `temperature`, `heat_in_kw`, `loss_kw` | `volume_m3`, `ua_w_per_k`, `internal_capacity_kj_per_k`, `outdoor_temp`, `solar_gain_kw` | in: `heat_kw` (sum), `outdoor_temp`; out: `temperature` |
+
+### Extending with your own components
+
+```python
+# mycomponents/heatpump.py
+from thermobench.component import Component, FieldSpec, PortSpec, register
+
+@register
+class HeatPump(Component):
+    type_name = "heatpump"
+    controls = {"on": FieldSpec("bool", True), "setpoint": FieldSpec("number", 55.0, 5, 90, "°C")}
+    sensors = {"supply_temp": FieldSpec("number", 20.0, unit="°C"), "cop": FieldSpec("number", 3.0)}
+    params = {"rated_heat_kw": FieldSpec("number", 8.0, 0, 100, "kW")}
+    input_ports = {"return_temp": PortSpec("input", "number", "°C", combine="average"),
+                   "flow": PortSpec("input", "number", "L/min")}
+    output_ports = {"supply_temp": PortSpec("output", "number", "°C")}
+
+    def step(self, dt, inputs):
+        # your physics here; read self._controls / self._params, write
+        # self._sensors and self._outputs
+        ...
+```
+
+Register it by importing the module before loading the scenario
+(e.g. `import mycomponents.heatpump` in a small launcher, or add the import to
+`thermobench/components/__init__.py`), then use `type: heatpump` in the scenario.
+Unknown types and bad connections are rejected at load time with clear errors.
+
+## Runtime API (`/rapi/*`, served by the runtime agent on port `TB_RUNTIME_PORT` = 8090)
+
+Reachable on the target host directly, or from the dev machine through the tunnel
+as `http://localhost:8090/rapi/...`. All file paths are confined to the service
+folder (path traversal is rejected with 403).
+
+| endpoint | description |
+|---|---|
+| `GET /rapi/health` | agent info, mode, service folder |
+| `GET /rapi/status` | stack containers/processes + live simulator `/api/status` |
+| `GET /rapi/logs?service=&tail=` | logs of a service (default simulator) |
+| `POST /rapi/up` `·` `/rapi/down` `·` `/rapi/restart` | manage the docker stack (with enabled module profiles) |
+| `POST /rapi/exec` `{"service","cmd"}` | run a debug command inside a container |
+| `POST /rapi/test?args=-q` | **run the pytest suite on the remote host** (inside the simulator container) |
+| `POST /rapi/refresh` | git pull (optional path) + restart |
+| `GET /rapi/files?path=` | list a folder in the service folder |
+| `GET /rapi/file?path=&download=1` | read / download a file |
+| `POST /rapi/upload?path=` | write one file (raw body) |
+| `POST /rapi/upload-tar` | extract a tar/tar.gz of the code into the service folder (used by `tbctl push-api`) |
+| `GET /rapi/screenshot?url=&full=1` | screenshot of a page (needs the `screenshot` module); PNG also saved under `volumes/shots/` |
+
+Dev-side shortcuts (through the tunnel): `bin/tbctl rapi <path>`,
+`bin/tbctl push-api`, `bin/tbctl shot <url> <out.png>`, `bin/tbctl ratest`.
+
+## Modules (selective containers)
+
+Enable in `config/tb.env` on the target, e.g. `TB_MODULES="mqtt control screenshot"`,
+then restart (`POST /rapi/restart` or `bin/tbctl restart`).
+
+- **mqtt** — mosquitto broker on `TB_MQTT_PORT` (1883); the simulator then publishes
+  sensors and subscribes to control topics automatically (service name `mosquitto`).
+- **control** — demo control logic: a thermostat that reads the room sensor and drives
+  the boiler setpoint over the REST API.
+- **homeassistant** — Home Assistant on `TB_HA_PORT` (8123), config in
+  `volumes/homeassistant/`.
+- **screenshot** — headless chromium service; powers `GET /rapi/screenshot` and
+  `bin/tbctl shot`.
+
+Extra modules can be separate git repos: list them in `TB_EXTRA_REPOS`; they are
+cloned into `modules.d/` and enabled by folder name in `TB_MODULES`.
+
+## Running the tests — on the remote host
+
+The test suite is part of the simulator image (`tests/` + `pytest` are installed in
+the image and bind-mounted), so tests run on the target, not on the dev machine:
+
+```bash
+bin/tbctl ratest                 # via the tunnel: POST localhost:8090/rapi/test
+# or directly:
+curl -s -X POST "http://localhost:8090/rapi/test?args=-q"
+# or over ssh:
+bin/tbctl test                   # forwards to the remote when TB_HOST is set
+```
+
+Expected: `65 passed` (components, engine, scenario validation, REST API, runtime agent).
+
+## Configuration reference (`config/tb.env`)
+
+| var | default | meaning |
+|---|---|---|
+| `TB_HOST` | empty | `user@ip` of the target; enables ssh-forwarded lifecycle commands |
+| `TB_REMOTE_HOME` | `~/thermobench` | service folder on the target |
+| `TB_SSH_PORT` / `TB_SSH_KEY` | 22 / — | ssh options for `sync`/`deploy`/`tunnel`/`ssh` |
+| `TB_PORT` | 8080 | published port of the simulator dashboard/API |
+| `TB_RUNTIME_PORT` | 8090 | published port of the runtime agent (`/rapi/*`) — tunnel this one |
+| `TB_SCENARIO` | `scenarios/demo_house.yaml` | scenario file inside the folder |
+| `TB_MODULES` | empty | space-separated module profiles to launch |
+| `TB_EXTRA_REPOS` | empty | extra module repos (git URLs) cloned into `modules.d/` |
+| `TB_MQTT_PORT` / `TB_HA_PORT` | 1883 / 8123 | module ports |
+| `TB_MODE` | auto | `docker` or `venv` runtime mode |
+| `TB_REPO` / `TB_INSTALL_URL` | github URLs | used by `install.sh` / `refresh` |
+
+## Safety / confinement
+
+- The service folder is the only place files are read/written (runtime API paths
+  are resolved and confined to it; `..` and absolute paths are rejected).
+- Nothing is installed on any host OS: docker images contain the dependencies; the
+  venv fallback keeps everything in `<service folder>/.venv`.
+- The runtime agent manages docker via the mounted `/var/run/docker.sock` (docker
+  mode only). Firewall `TB_RUNTIME_PORT` on the target; access it through the
+  tunnel from the dev machine.

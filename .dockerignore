@@ -4,7 +4,6 @@
 __pycache__
 *.pyc
 .pytest_cache
-tests
 config
 bin
 modules
@@ -13,4 +12,5 @@ volumes
 install.sh
 Dockerfile
 .dockerignore
+docs
 *.md

@@ -1,0 +1,388 @@
+"""ThermoBench runtime agent (L0).
+
+A small HTTP API that runs on the target host and lets the dev machine manage
+and inspect the running environment through a tunnel (localhost:xxxx):
+
+  GET  /rapi/health                     agent info
+  GET  /rapi/status                     stack containers + simulator /api/status
+  GET  /rapi/logs?service=&tail=        container/process logs
+  POST /rapi/up | /rapi/down | /rapi/restart     manage the docker stack
+  POST /rapi/exec   {"service","cmd"}   run a debug command in a container
+  POST /rapi/test?args=-q               run the pytest suite (inside the
+                                        simulator container in docker mode)
+  POST /rapi/refresh                    git pull (optional) + restart
+  GET  /rapi/files?path=                list a folder inside the service folder
+  GET  /rapi/file?path=&download=1      read / download a file
+  POST /rapi/upload?path=               write one file (raw body)
+  POST /rapi/upload-tar                 extract a tar/tar.gz of the code into the
+                                        service folder (code push over plain HTTP)
+  GET  /rapi/screenshot?url=&full=1     dashboard screenshot via the screenshot
+                                        module (profile "screenshot")
+
+Safety: every file path is resolved and confined to TB_HOME (the service
+folder). Nothing outside it is read or written. Docker is driven through the
+mounted socket / CLI.
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import tarfile
+import time
+import urllib.request
+from pathlib import Path
+
+from flask import Flask, Response, jsonify, request, send_file
+
+DEFAULT_TB_HOME = Path(__file__).resolve().parents[1]
+
+
+def _detect_mode() -> str:
+    env = os.environ.get("TB_AGENT_MODE", "").strip()
+    if env in ("docker", "venv"):
+        return env
+    if shutil.which("docker"):
+        try:
+            r = subprocess.run(["docker", "info"], capture_output=True, timeout=10)
+            if r.returncode == 0:
+                return "docker"
+        except Exception:
+            pass
+    return "venv"
+
+
+def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
+    app = Flask("thermobench-runtime")
+    app.config["TB_HOME"] = Path(tb_home or os.environ.get("TB_HOME") or DEFAULT_TB_HOME).resolve()
+    app.config["MODE"] = mode or _detect_mode()
+    app.config["SIM_URL"] = (sim_url or os.environ.get("SIM_URL")
+                             or f"http://localhost:{os.environ.get('TB_PORT', '8080')}")
+    app.config["SHOT_URL"] = shot_url if shot_url is not None else os.environ.get("SHOT_URL", "")
+    app.config["TB_MODULES"] = [m for m in os.environ.get("TB_MODULES", "").split() if m]
+    app.config["TB_SCENARIO"] = os.environ.get("TB_SCENARIO", "scenarios/demo_house.yaml")
+    app.config["TB_PORT"] = os.environ.get("TB_PORT", "8080")
+    app.config["MAX_TEXT_BYTES"] = 2 * 1024 * 1024
+
+    TB_HOME: Path = app.config["TB_HOME"]
+
+    # ---- helpers -------------------------------------------------------------
+    def err(exc, code=400):
+        return jsonify({"ok": False, "error": str(exc)}), code
+
+    def safe_path(rel: str) -> Path:
+        rel = (rel or "").strip().lstrip("/")
+        p = (TB_HOME / rel).resolve()
+        if p != TB_HOME and TB_HOME not in p.parents:
+            raise ValueError(f"path escapes the service folder: {rel!r}")
+        return p
+
+    def compose_args() -> list:
+        args = ["-f", str(TB_HOME / "docker-compose.yml")]
+        for m in app.config["TB_MODULES"]:
+            args += ["--profile", m]
+            for cand in (TB_HOME / "modules" / m / "docker-compose.yml",
+                         TB_HOME / "modules.d" / m / "docker-compose.yml"):
+                if cand.exists():
+                    args += ["-f", str(cand)]
+        return args
+
+    def run(cmd, timeout=300, cwd=None):
+        return subprocess.run(cmd, cwd=cwd or TB_HOME, capture_output=True,
+                              text=True, timeout=timeout)
+
+    def dc(*args, timeout=300):
+        return run(["docker", "compose", *compose_args(), *args], timeout=timeout)
+
+    def sim_probe(path="/api/status", timeout=3):
+        try:
+            with urllib.request.urlopen(app.config["SIM_URL"] + path, timeout=timeout) as r:
+                return json.load(r)
+        except Exception as e:
+            return {"error": str(e)}
+
+    def venv_pids():
+        out = {}
+        run_dir = TB_HOME / ".run"
+        for name in ("simulator", "agent"):
+            pid_file = run_dir / f"{name}.pid"
+            if pid_file.exists():
+                try:
+                    pid = int(pid_file.read_text().strip())
+                    os.kill(pid, 0)
+                    out[name] = {"pid": pid, "running": True}
+                except (ValueError, ProcessLookupError, PermissionError):
+                    out[name] = {"running": False}
+            else:
+                out[name] = {"running": False}
+        return out
+
+    def venv_up():
+        run_dir = TB_HOME / ".run"
+        run_dir.mkdir(exist_ok=True)
+        py = TB_HOME / ".venv" / "bin" / "python"
+        if not py.exists():
+            return {"error": "no .venv; run bin/tbctl install first"}, 500
+        log = open(run_dir / "simulator.log", "ab")
+        env = dict(os.environ, TB_PID_FILE=str(run_dir / "simulator.pid"))
+        p = subprocess.Popen([str(py), "-m", "thermobench.server",
+                              "--scenario", app.config["TB_SCENARIO"],
+                              "--host", "0.0.0.0", "--port", app.config["TB_PORT"]],
+                             cwd=TB_HOME, stdout=log, stderr=subprocess.STDOUT, env=env)
+        (run_dir / "simulator.pid").write_text(str(p.pid))
+        return {"pid": p.pid}
+
+    def venv_down():
+        run_dir = TB_HOME / ".run"
+        stopped = []
+        for name in ("simulator",):
+            pid_file = run_dir / f"{name}.pid"
+            if pid_file.exists():
+                try:
+                    os.kill(int(pid_file.read_text().strip()), 15)
+                    stopped.append(name)
+                except (ValueError, ProcessLookupError):
+                    pass
+                pid_file.unlink(missing_ok=True)
+        return {"stopped": stopped}
+
+    # ---- agent info ------------------------------------------------------------
+    @app.get("/rapi/health")
+    def health():
+        return jsonify({"ok": True, "agent": "thermobench-runtime", "mode": app.config["MODE"],
+                        "tb_home": str(TB_HOME), "modules": app.config["TB_MODULES"],
+                        "time": time.time()})
+
+    # ---- stack management --------------------------------------------------------
+    @app.get("/rapi/status")
+    def status():
+        if app.config["MODE"] == "docker":
+            r = dc("ps", "--format", "json", timeout=60)
+            containers = []
+            for line in (r.stdout or "").splitlines():
+                line = line.strip()
+                if line:
+                    try:
+                        containers.append(json.loads(line))
+                    except ValueError:
+                        containers.append({"raw": line})
+            stack = {"ok": r.returncode == 0, "containers": containers,
+                     "stderr": r.stderr[-2000:] if r.returncode else ""}
+        else:
+            stack = {"ok": True, "processes": venv_pids()}
+        return jsonify({"ok": True, "mode": app.config["MODE"], "stack": stack,
+                        "simulator": sim_probe()})
+
+    @app.get("/rapi/logs")
+    def logs():
+        service = request.args.get("service", "")
+        tail = request.args.get("tail", "200")
+        try:
+            tail_n = max(1, min(int(tail), 5000))
+        except ValueError:
+            return err("tail must be an integer")
+        if app.config["MODE"] == "docker":
+            args = ["logs", "--tail", str(tail_n)]
+            if service:
+                args.append(service)
+            r = dc(*args, timeout=60)
+            return jsonify({"ok": r.returncode == 0, "service": service or "all",
+                            "logs": (r.stdout or "") + (r.stderr or "")})
+        log_file = TB_HOME / ".run" / f"{service or 'simulator'}.log"
+        if not log_file.exists():
+            return err(f"no log file {log_file.name}", 404)
+        lines = log_file.read_text(errors="replace").splitlines()[-tail_n:]
+        return jsonify({"ok": True, "service": service or "simulator", "logs": "\n".join(lines)})
+
+    @app.post("/rapi/up")
+    def up():
+        if app.config["MODE"] == "docker":
+            r = dc("up", "-d")
+            return jsonify({"ok": r.returncode == 0, "output": (r.stdout + r.stderr)[-4000:]})
+        return jsonify({"ok": True, "result": venv_up()})
+
+    @app.post("/rapi/down")
+    def down():
+        if app.config["MODE"] == "docker":
+            r = dc("down")
+            return jsonify({"ok": r.returncode == 0, "output": (r.stdout + r.stderr)[-4000:]})
+        return jsonify({"ok": True, "result": venv_down()})
+
+    @app.post("/rapi/restart")
+    def restart():
+        if app.config["MODE"] == "docker":
+            r = dc("up", "-d", "--force-recreate")
+            return jsonify({"ok": r.returncode == 0, "output": (r.stdout + r.stderr)[-4000:]})
+        venv_down()
+        return jsonify({"ok": True, "result": venv_up()})
+
+    @app.post("/rapi/refresh")
+    def refresh():
+        """Optional git path: pull from GitHub, then restart."""
+        if not (TB_HOME / ".git").exists():
+            return err("no git clone in the service folder (use /rapi/upload-tar to push code)", 409)
+        r = run(["git", "-C", str(TB_HOME), "pull", "--ff-only"], timeout=120)
+        if r.returncode != 0:
+            return err(f"git pull failed: {r.stderr[-1000:]}", 500)
+        return jsonify({"ok": True, "git": (r.stdout + r.stderr)[-2000:],
+                        "restart": restart().get_json()})
+
+    @app.post("/rapi/exec")
+    def exec_cmd():
+        body = request.get_json(silent=True) or {}
+        cmd = body.get("cmd", "")
+        service = body.get("service", "simulator")
+        if not cmd:
+            return err("body must contain 'cmd'")
+        if app.config["MODE"] == "docker":
+            r = dc("exec", "-T", service, "sh", "-c", cmd, timeout=120)
+        else:
+            r = run(["sh", "-c", cmd], timeout=120)
+        return jsonify({"ok": r.returncode == 0, "returncode": r.returncode,
+                        "stdout": r.stdout[-8000:], "stderr": r.stderr[-4000:]})
+
+    @app.post("/rapi/test")
+    def run_tests():
+        """Run the test suite on this host (in the simulator container when docker mode)."""
+        extra = shlex.split(request.args.get("args", "-q"))
+        try:
+            if app.config["MODE"] == "docker":
+                r = dc("exec", "-T", "simulator", "python3", "-m", "pytest",
+                       "tests/", *extra, timeout=900)
+            else:
+                py = TB_HOME / ".venv" / "bin" / "python"
+                if not py.exists():
+                    py = Path(shutil.which("python3") or "python3")
+                r = run([str(py), "-m", "pytest", "tests/", *extra], timeout=900)
+        except Exception as e:
+            return err(f"failed to run tests: {e}", 500)
+        return jsonify({"ok": r.returncode == 0, "returncode": r.returncode,
+                        "output": (r.stdout + r.stderr)[-20000:]})
+
+    # ---- files inside the service folder ------------------------------------------
+    @app.get("/rapi/files")
+    def files():
+        try:
+            p = safe_path(request.args.get("path", ""))
+        except ValueError as e:
+            return err(e, 403)
+        if not p.exists():
+            return err(f"not found: {p.relative_to(TB_HOME)}", 404)
+        if p.is_file():
+            st = p.stat()
+            return jsonify({"ok": True, "path": str(p.relative_to(TB_HOME)), "type": "file",
+                            "size": st.st_size, "mtime": st.st_mtime})
+        entries = []
+        for e in sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))[:2000]:
+            st = e.stat()
+            entries.append({"name": e.name, "type": "dir" if e.is_dir() else "file",
+                            "size": st.st_size, "mtime": st.st_mtime})
+        return jsonify({"ok": True, "path": str(p.relative_to(TB_HOME)),
+                        "type": "dir", "entries": entries})
+
+    @app.get("/rapi/file")
+    def file_get():
+        try:
+            p = safe_path(request.args.get("path", ""))
+        except ValueError as e:
+            return err(e, 403)
+        if not p.is_file():
+            return err("not a file", 404)
+        if request.args.get("download") == "1":
+            return send_file(p, as_attachment=True, download_name=p.name)
+        data = p.read_bytes()
+        if len(data) > app.config["MAX_TEXT_BYTES"]:
+            return err(f"file too large ({len(data)} bytes); use download=1", 413)
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            return err("binary file; use download=1", 415)
+        return jsonify({"ok": True, "path": str(p.relative_to(TB_HOME)),
+                        "size": len(data), "content": text})
+
+    @app.post("/rapi/upload")
+    def upload():
+        try:
+            p = safe_path(request.args.get("path", ""))
+        except ValueError as e:
+            return err(e, 403)
+        if p.is_dir():
+            return err("path is a directory", 400)
+        data = request.get_data()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+        return jsonify({"ok": True, "path": str(p.relative_to(TB_HOME)), "size": len(data)})
+
+    @app.post("/rapi/upload-tar")
+    def upload_tar():
+        """Receive a tar/tar.gz archive of the code and extract it into TB_HOME.
+
+        This is the git-free code push: the dev side pipes `tar cz` into this
+        endpoint through the tunnel. Member names are sanitized (no absolute
+        paths, no '..', no symlinks/devices).
+        """
+        raw = request.get_data()
+        if not raw:
+            return err("empty body (expected tar/tar.gz)")
+        try:
+            tf = tarfile.open(fileobj=io.BytesIO(raw), mode="r:*")
+        except tarfile.TarError as e:
+            return err(f"not a tar archive: {e}")
+        count = 0
+        with tf:
+            safe_members = []
+            for m in tf.getmembers():
+                parts = [p for p in Path(m.name).parts if p not in ("", "/", "..")]
+                if not parts or Path(m.name).is_absolute() or ".." in Path(m.name).parts:
+                    continue
+                if m.issym() or m.islnk() or m.isdev():
+                    continue
+                m.name = str(Path(*parts))
+                safe_members.append(m)
+            tf.extractall(TB_HOME, members=safe_members)
+            count = sum(1 for m in safe_members if m.isfile())
+        return jsonify({"ok": True, "files_written": count, "tb_home": str(TB_HOME)})
+
+    # ---- screenshot ---------------------------------------------------------------
+    @app.get("/rapi/screenshot")
+    def screenshot():
+        shot_url = app.config["SHOT_URL"]
+        if not shot_url:
+            return err("screenshot module not enabled; add 'screenshot' to TB_MODULES", 503)
+        url = request.args.get("url", f"http://localhost:{app.config['TB_PORT']}/")
+        full = "1" if request.args.get("full") == "1" else "0"
+        try:
+            with urllib.request.urlopen(f"{shot_url}?url={urllib.request.quote(url, safe='')}&full={full}",
+                                        timeout=90) as r:
+                png = r.read()
+                ctype = r.headers.get("Content-Type", "image/png")
+        except Exception as e:
+            return err(f"screenshot failed: {e}", 502)
+        shots_dir = TB_HOME / "volumes" / "shots"
+        shots_dir.mkdir(parents=True, exist_ok=True)
+        fname = f"shot-{time.strftime('%Y%m%d-%H%M%S')}.png"
+        (shots_dir / fname).write_bytes(png)
+        return Response(png, mimetype=ctype,
+                        headers={"Content-Disposition": f'inline; filename="{fname}"',
+                                 "X-Saved-As": f"volumes/shots/{fname}"})
+
+    return app
+
+
+def main() -> int:
+    port = int(os.environ.get("RUNTIME_PORT", "8090"))
+    pid_file = os.environ.get("TB_PID_FILE")
+    if pid_file:
+        Path(pid_file).write_text(str(os.getpid()))
+    app = create_app()
+    print(f"[runtime-agent] mode={app.config['MODE']} tb_home={app.config['TB_HOME']} "
+          f"listening on 0.0.0.0:{port}", flush=True)
+    app.run(host="0.0.0.0", port=port, threaded=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

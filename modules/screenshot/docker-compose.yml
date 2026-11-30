@@ -1,0 +1,11 @@
+# Module: headless-browser screenshot service for the dashboard.
+# Enable with TB_MODULES="screenshot". The runtime agent proxies
+# GET /rapi/screenshot?url=... to this service.
+services:
+  screenshot:
+    build: ./modules/screenshot
+    image: thermobench/screenshot:latest
+    container_name: thermobench-screenshot
+    profiles: ["screenshot"]
+    restart: unless-stopped
+    # no host port needed; reached on the compose network as "screenshot:8080"

@@ -18,10 +18,12 @@ services:
     ports:
       - "${TB_PORT:-8080}:8080"
     volumes:
-      # bind mounts inside the service folder: code/scenario changes apply on
-      # container restart without rebuilding the image
+      # bind mounts inside the service folder: code/scenario/test changes apply
+      # on container restart without rebuilding the image (tests run in the
+      # container via POST /rapi/test)
       - ./thermobench:/app/thermobench
       - ./scenarios:/app/scenarios
+      - ./tests:/app/tests:ro
     environment:
       TB_SCENARIO: ${TB_SCENARIO:-scenarios/demo_house.yaml}
       TB_MQTT_HOST: ${TB_MQTT_HOST:-}   # set by the mqtt module override
@@ -30,3 +32,28 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+
+  # Runtime agent: management/debug API (code push over HTTP, stack control,
+  # logs, files, screenshots). Reachable on the host at TB_RUNTIME_PORT and
+  # through the dev tunnel as localhost:TB_RUNTIME_PORT.
+  runtime:
+    build:
+      context: .
+      dockerfile: runtime/Dockerfile
+    image: thermobench/runtime:latest
+    container_name: thermobench-runtime
+    restart: unless-stopped
+    ports:
+      - "${TB_RUNTIME_PORT:-8090}:8090"
+    volumes:
+      - .:/srv/thermobench                 # the service folder (agent confines itself to it)
+      - /var/run/docker.sock:/var/run/docker.sock   # drive the host docker daemon
+    environment:
+      TB_HOME: /srv/thermobench
+      RUNTIME_PORT: "8090"
+      TB_AGENT_MODE: docker
+      TB_PORT: ${TB_PORT:-8080}
+      TB_SCENARIO: ${TB_SCENARIO:-scenarios/demo_house.yaml}
+      TB_MODULES: ${TB_MODULES:-}
+      SIM_URL: http://simulator:8080
+      SHOT_URL: ${SHOT_URL:-http://screenshot:8080/shot}
