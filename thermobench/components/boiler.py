@@ -1,5 +1,12 @@
 """Boiler: on/off control + temperature setpoint. Heats an internal tank; the flow
-temperature leaving the boiler equals the tank temperature."""
+temperature leaving the boiler equals the tank temperature.
+
+The boiler has two switches, because a real one has two: the master switch (`on`) and
+the heat request of an external thermostat or controller (`heat_request`). While the
+boiler is on it runs its own control and cycles the burner; losing the heat request only
+stops the burner, the boiler itself stays on. Switching the boiler off stops the burner
+for good — nothing regulates it any more.
+"""
 from __future__ import annotations
 
 from ..component import (CP_WATER, LPM_TO_KG_S, Component, FieldSpec, PortSpec,
@@ -11,7 +18,13 @@ class Boiler(Component):
     type_name = "boiler"
 
     controls = {
-        "on": FieldSpec("bool", True, description="Master on/off"),
+        "on": FieldSpec("bool", True,
+                        description="Master on/off: while on, the boiler runs and "
+                                    "regulates its burner"),
+        "heat_request": FieldSpec("bool", True,
+                                  description="External heat demand (thermostat or "
+                                              "controller contact): the burner only fires "
+                                              "while it is set. The boiler stays on"),
         "setpoint": FieldSpec("number", 60.0, 5.0, 90.0, "°C",
                               description="Target flow temperature"),
     }
@@ -54,12 +67,13 @@ class Boiler(Component):
         ret = inputs.get("return_temp")
         flow = inputs.get("flow") or 0.0
         on = self._controls["on"]
+        demand = self._controls["heat_request"]
         sp = self._controls["setpoint"]
         hyst = self._params["hysteresis_c"]
         max_t = self._params["max_temp_c"]
         tank = self._sensors["tank_temp"]
 
-        if on:
+        if on and demand:
             if not self._burner and tank <= sp - hyst:
                 self._burner = True
             elif self._burner and tank >= sp:
@@ -67,6 +81,8 @@ class Boiler(Component):
             if tank >= max_t:
                 self._burner = False
         else:
+            # boiler off: no regulation, the burner stays off. Heat request gone but
+            # boiler on: the burner stops, the boiler keeps running.
             self._burner = False
 
         q_burn = self._params["rated_power_kw"] * 1000.0 if self._burner else 0.0

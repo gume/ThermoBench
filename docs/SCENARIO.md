@@ -57,13 +57,20 @@ Three groups of fields, all visible in the API:
 
 | type | controls | sensors | ports (in → / out →) |
 |---|---|---|---|
-| `boiler` | `on`, `setpoint` | `supply_temp`, `tank_temp`, `burner_on`, `power_kw`, `energy_kwh` | `return_temp` (avg), `flow` (sum) / `supply_temp` |
+| `boiler` | `on`, `heat_request`, `setpoint` | `supply_temp`, `tank_temp`, `burner_on`, `power_kw`, `energy_kwh` | `return_temp` (avg), `flow` (sum) / `supply_temp` |
 | `pump` | `on` | `flow`, `running`, `power_w`, `energy_kwh` | — / `flow` |
 | `mixer` | `pulse_open`, `pulse_close` (momentary) | `position`, `supply_temp` | `hot_temp`, `cold_temp` (avg) / `supply_temp` |
 | `radiator` | — | `heat_kw`, `return_temp`, `mean_temp` | `supply_temp`, `flow`, `room_temp` / `return_temp`, `heat_kw` |
 | `floor` | — | `heat_kw`, `slab_temp`, `return_temp` | `supply_temp`, `flow`, `room_temp` / `return_temp`, `heat_kw` |
 | `ac` | `on`, `mode`, `setpoint` | `heat_kw`, `elec_kw`, `running`, `energy_kwh` | `room_temp` / `heat_kw` |
 | `room` | — (no thermostat, no controls) | `temperature`, `heat_in_kw`, `loss_kw` | `heat_kw` (sum), `outdoor_temp` / `temperature` |
+
+**The boiler has two switches.** `on` is the master switch: while it is on the boiler runs
+and regulates its own burner inside the hysteresis band around `setpoint`, so the burner
+cycles and the boiler stays on. `heat_request` is the contact an external thermostat or
+controller closes: clearing it only stops the burner, the boiler keeps running and picks
+the burner up again when the demand returns. With `on` off the burner is off and
+unregulated, whatever `heat_request` says.
 
 **Rooms are passive.** A room has no controls at all — no thermostat, nothing to switch: it
 sums the heat its emitters deliver, loses heat through its envelope and publishes
@@ -135,7 +142,8 @@ mqtt:
   subscribe:                     # external topic -> simulator control
     - topic: "heatpumpsn/controller/state/heater_physical"
       component: boiler1
-      control: on
+      control: heat_request       # the controller's relay is the boiler's heat demand,
+                                  # not its master switch (`on`)
       kind: bool                 # bool: ON/OFF/1/0/true/false; number: plain text; string
       on: "ON"                   # optional: payload words for true/false
       off: "OFF"

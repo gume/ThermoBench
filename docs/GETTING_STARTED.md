@@ -112,7 +112,8 @@ Things to try on the dashboard / API:
   Raw SVG: `curl -s http://localhost:8081/api/diagram.svg`; layout JSON:
   `curl -s http://localhost:8081/api/diagram`
 
-- toggle `boiler1.on`, change `boiler1.setpoint` (e.g. 70 °C) — watch
+- toggle `boiler1.on` (master switch) or `boiler1.heat_request` (the burner's permission)
+  and change `boiler1.setpoint` (e.g. 70 °C) — watch
   `boiler1.supply_temp` and room temperatures on the chart,
 - hold the mixer `pulse_open` / `pulse_close` buttons — `mixer1.position` moves
   and `mixer1.supply_temp` follows (API: `POST /api/components/mixer1/controls/pulse_open {"value":true,"duration":2}`),
@@ -250,14 +251,16 @@ bin/tbctl ha run bridge                     # push the entities now (it also doe
 ```
 
 Open <http://localhost:8124/> — device **ThermoBench heatpumpsn_house** with 18
-components (68 entities): room temperatures, boiler/radiator/floor/AC values as sensors,
-the boiler, pump, mixer and AC controls as `switch`/`number`/`button` entities. Toggle
-`switch.thermobench_heatpumpsn_house_boiler1_on` and the plant follows within one tick.
+components (69 entities): room temperatures, boiler/radiator/floor/AC values as sensors,
+the boiler, pump, mixer and AC controls as `switch`/`number`/`button` entities. The
+boiler has two switches: `switch.thermobench_heatpumpsn_house_boiler1_on` (master, on the
+whole run) and `…_boiler1_heat_request` (the one the controller's relay drives, so only
+the burner cycles).
 `binary_sensor.thermobench_heatpumpsn_house_ac_living_running` shows the living room air
 unit cutting in and out on its own thermostat:
 
 ```bash
-curl -s http://localhost:8081/api/components/boiler1/controls   # -> {"on": false, ...}
+curl -s http://localhost:8081/api/components/boiler1/controls   # -> {"on": true, "heat_request": ..., "setpoint": 60}
 curl -s http://localhost:8081/api/components/ac_living/sensors  # -> {"heat_kw": 3.1, ...}
 ```
 

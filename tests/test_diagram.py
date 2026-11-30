@@ -92,6 +92,20 @@ def test_svg_dimensions(diagram):
     assert f'height="{diagram["height"]:.0f}"' in svg
 
 
+def test_boiler_master_switch_is_drawn_apart_from_the_burner(engine):
+    """Boiler on + burner off is a normal firing cycle and must not read as 'off'."""
+    from thermobench.diagram import render_svg as svg_of
+
+    engine.set_control("boiler1", "on", True)
+    engine.set_control("boiler1", "heat_request", False)
+    svg = svg_of(build_diagram(engine.snapshot()))
+    assert "BOILER" in svg and "BOILER · off" not in svg
+
+    engine.set_control("boiler1", "on", False)
+    svg = svg_of(build_diagram(engine.snapshot()))
+    assert "BOILER · off" in svg
+
+
 def test_diagram_api(api_client):
     r = api_client.get("/api/diagram")
     assert r.status_code == 200

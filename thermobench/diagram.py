@@ -310,10 +310,14 @@ def _node_svg(n: dict) -> str:
 
     if role == "boiler":
         burner = bool(v.get("burner_on"))
+        # the master switch is not the burner: a boiler that is on with its burner off is
+        # the normal state between two firing cycles
+        on = n["controls"].get("on", True)
         body.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{w}" height="{h}" rx="12" '
                     f'fill="#232b36" stroke="#5b6d80" stroke-width="1.5" class="diag-box"/>')
-        body.append(_text(cx, y + 18, "BOILER", 10, fill=MUTED))
-        body.append(_text(cx, y + 43, _f(v.get("supply_temp"), 1, " °C"), 18, weight="600"))
+        body.append(_text(cx, y + 18, "BOILER" if on else "BOILER · off", 10, fill=MUTED))
+        body.append(_text(cx, y + 43, _f(v.get("supply_temp"), 1, " °C"), 18, weight="600",
+                          fill=TEXT if on else MUTED))
         body.append(f'<circle cx="{x + w - 16:.1f}" cy="{y + 16:.1f}" r="5" '
                     f'fill="{"#e8a33d" if burner else "#4a5563"}" class="diag-burner"/>')
         body.append(_text(x + w - 16, y + 32, "burner", 8, fill=MUTED))

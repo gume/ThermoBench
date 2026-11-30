@@ -99,7 +99,8 @@ def post(path, body):
 
 while True:
     room = get("/components/bathroom/sensors")["sensors"]["temperature"]
-    post("/components/boiler1/controls/on", {"value": room < 21.5})
+    # heat_request, not `on`: the boiler stays on and this only lets its burner fire
+    post("/components/boiler1/controls/heat_request", {"value": room < 21.5})
     time.sleep(10)
 ```
 
@@ -129,12 +130,17 @@ floor temperature it chases is its own `floor_setpoint` (35 °C), not a room set
 
 | output | topic (retained) | meaning |
 |---|---|---|
-| heater relay | `state/heater_physical` | boiler on/off |
+| heater relay | `state/heater_physical` | boiler heat request (`boiler1.heat_request`) |
 | pump rad1 | `state/pump_1_physical` | radiator loop 1 |
 | pump rad2 | `state/pump_2_physical` | radiator loop 2 |
 | pump floor | `state/floor_pump_physical` | floor loop |
 | mixer motor | `state/mixer_open` / `state/mixer_close` | pulsed open/close (*extension topic*, see below) |
 | position | `state/mixer_position` | dead-reckoned opening in % |
+
+The heater relay is the boiler's **heat request**, not its master switch: the boiler stays
+on the whole run and cycles its own burner inside the hysteresis band around `setpoint`,
+while the relay decides whether the burner may fire at all. The pump relays behave the same
+way the firmware means them — the plant's pumps follow them directly.
 
 Inputs (in the real device: three DS18B20 probes; here MQTT):
 

@@ -20,6 +20,11 @@
 # open/close motor of the mixer. It reads the three temperatures physically mounted on
 # the plant: boiler flow (before the mixer), mixed floor flow and floor return.
 #
+# The heater relay is the boiler's *heat request*, not its master switch: the boiler
+# stays on the whole time and cycles its own burner inside the hysteresis band, while
+# `heat_request` (state/heater_physical) lets the controller stop and restart that
+# burner. Switch the boiler off and the burner stays off, unregulated.
+#
 # Rooms are passive and have no controls at all: no thermostat, nothing to switch. They
 # integrate the heat their emitters deliver and report a temperature. The heat demand comes
 # from the controller (its HA keep-alive stub in this demo), and the floor temperature it
@@ -55,7 +60,9 @@ components:
     type: boiler
     params: {rated_power_kw: 24.0, tank_l: 12.0, hysteresis_c: 2.0, max_temp_c: 80.0,
              standby_loss_kw: 0.05, initial_tank_temp: 30.0}
-    controls: {on: false, setpoint: 60.0}
+    # master switch on, nothing requesting heat yet: the boiler stays on and only its
+    # burner waits for the controller's heater relay (heat_request below)
+    controls: {on: true, heat_request: false, setpoint: 60.0}
 
   # --- circuit rad1: one pump, three radiators ------------------------------
   - id: pump1
@@ -199,7 +206,7 @@ connections:
 # and republishes its probes on the topics the controller expects.
 mqtt:
   subscribe:
-    - {topic: "heatpumpsn/controller/state/heater_physical", component: boiler1, control: on, kind: bool}
+    - {topic: "heatpumpsn/controller/state/heater_physical", component: boiler1, control: heat_request, kind: bool}
     - {topic: "heatpumpsn/controller/state/pump_1_physical", component: pump1, control: on, kind: bool}
     - {topic: "heatpumpsn/controller/state/pump_2_physical", component: pump2, control: on, kind: bool}
     - {topic: "heatpumpsn/controller/state/floor_pump_physical", component: pump3, control: on, kind: bool}

@@ -178,13 +178,18 @@ Input ports declare how multiple connections merge: `sum` (e.g. room heat), `ave
 
 | type | controls | sensors | main params | ports |
 |---|---|---|---|---|
-| `boiler` | `on`, `setpoint` | `supply_temp`, `tank_temp`, `burner_on`, `power_kw`, `energy_kwh` | `rated_power_kw`, `tank_l`, `hysteresis_c`, `max_temp_c` | in: `return_temp`, `flow`; out: `supply_temp` |
+| `boiler` | `on`, `heat_request`, `setpoint` | `supply_temp`, `tank_temp`, `burner_on`, `power_kw`, `energy_kwh` | `rated_power_kw`, `tank_l`, `hysteresis_c`, `max_temp_c` | in: `return_temp`, `flow`; out: `supply_temp` |
 | `pump` | `on` | `flow`, `running`, `power_w`, `energy_kwh` | `rated_flow_lpm`, `ramp_s`, `power_w` | out: `flow` |
 | `mixer` | `pulse_open`, `pulse_close` (momentary) | `position`, `supply_temp` | `pulse_rate`, `lag_s` | in: `hot_temp`, `cold_temp`; out: `supply_temp` |
 | `radiator` | — | `heat_kw`, `return_temp`, `mean_temp` | `rated_power_kw`, `nominal_delta_t`, `exponent` | in: `supply_temp`, `flow`, `room_temp`; out: `return_temp`, `heat_kw` |
 | `floor` | — | `heat_kw`, `slab_temp`, `return_temp` | `slab_capacity_kj_per_k`, `pipe_ua_w_per_k`, `floor_ua_w_per_k` | in: `supply_temp`, `flow`, `room_temp`; out: `return_temp`, `heat_kw` |
 | `ac` | `on`, `mode` (`heat`/`off`), `setpoint` | `heat_kw`, `elec_kw`, `running`, `energy_kwh` | `rated_heat_kw`, `cop`, `hysteresis_c`, `lag_s` | in: `room_temp`; out: `heat_kw` |
 | `room` | — (no thermostat, no controls) | `temperature`, `heat_in_kw`, `loss_kw` | `volume_m3`, `ua_w_per_k`, `internal_capacity_kj_per_k`, `outdoor_temp`, `solar_gain_kw` | in: `heat_kw` (sum), `outdoor_temp`; out: `temperature` |
+
+The boiler has two switches, like the real thing: `on` is the master switch, `heat_request`
+is the contact a thermostat or controller closes. While the boiler is on it regulates its
+own burner inside the hysteresis band; losing `heat_request` only stops the burner and the
+boiler stays on, while switching `on` off stops the burner for good (nothing regulates it).
 
 Rooms are **passive**: a room has no controls at all — no thermostat, nothing to switch.
 It integrates the heat its emitters deliver, loses heat through its envelope and reports

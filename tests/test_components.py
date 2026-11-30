@@ -48,6 +48,36 @@ def test_boiler_off_cools_down():
     assert s["power_kw"] == 0.0
 
 
+def test_boiler_burner_stops_but_boiler_stays_on_without_heat_request():
+    """Losing the external demand only drops the burner: the boiler keeps running."""
+    b = make("boiler", params={"rated_power_kw": 24.0, "tank_l": 300.0,
+                               "initial_tank_temp": 40.0, "standby_loss_kw": 0.0},
+             controls={"on": True, "heat_request": True, "setpoint": 60.0})
+    assert run(b, 60.0, inputs={"flow": 0.0})["burner_on"] is True
+    b.set_control("heat_request", False)
+    s = run(b, 60.0, inputs={"flow": 0.0})
+    assert s["burner_on"] is False
+    assert b.control_values()["on"] is True               # the boiler is still on
+    assert s["tank_temp"] > 40.0                          # it kept what it had heated
+    # the burner comes back when the demand returns, without touching `on`
+    b.set_control("heat_request", True)
+    assert run(b, 60.0, inputs={"flow": 0.0})["burner_on"] is True
+
+
+def test_boiler_off_means_no_burner_whatever_the_heat_request():
+    b = make("boiler", params={"rated_power_kw": 24.0, "tank_l": 10.0,
+                               "initial_tank_temp": 20.0, "standby_loss_kw": 0.0},
+             controls={"on": False, "heat_request": True, "setpoint": 60.0})
+    s = run(b, 900, inputs={"flow": 0.0})
+    assert s["burner_on"] is False
+    assert s["tank_temp"] == pytest.approx(20.0)
+
+
+def test_boiler_heat_request_defaults_to_on():
+    b = make("boiler", controls={"on": True, "setpoint": 60.0})
+    assert b.control_values()["heat_request"] is True
+
+
 def test_boiler_max_temp_safety():
     b = make("boiler", params={"rated_power_kw": 24.0, "tank_l": 5.0, "max_temp_c": 80.0,
                                "initial_tank_temp": 20.0, "standby_loss_kw": 0.0},

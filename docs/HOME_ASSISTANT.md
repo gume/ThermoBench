@@ -138,11 +138,15 @@ The mixer's pulsed controls are the reason the simulator supports a `pulse` topi
 `button` press publishes `1` to `…/control/mixer1/pulse_open/pulse` and the simulator
 opens the valve itself for that many seconds and releases it. No state is kept in HA.
 
-In the scenario `heatpumpsn_house` the bridge creates 68 entities (18 components:
-54 sensors, 5 binary sensors, 5 switches, 2 numbers, 2 buttons). Boolean sensors are
+In the scenario `heatpumpsn_house` the bridge creates 69 entities (18 components:
+54 sensors, 5 binary sensors, 6 switches, 2 numbers, 2 buttons). Boolean sensors are
 `binary_sensor` entities on purpose — a numeric sensor cannot carry an on/off state.
 The simulator publishes those booleans as JSON `true` / `false`, exactly what the
 discovery config declares as `payload_on` / `payload_off`.
+
+The boiler exposes two switches, as the real plant has two: `…_boiler1_on` is the master
+switch and `…_boiler1_heat_request` is the controller's relay. The HeatpumpsN pod drives
+the heat request, so the boiler stays on while its burner cycles.
 
 The bridge also reads the retained discovery configs back on startup, so entities an
 earlier run (or an older scenario) left behind are retired instead of piling up.
@@ -155,7 +159,7 @@ curl -X POST localhost:8091/rapi/exec -H 'Content-Type: application/json' \
   -d '{"service":"homeassistant","cmd":"curl -s -X POST -H \"Authorization: Bearer $TOKEN\" \
       -H \"Content-Type: application/json\" -d {\"entity_id\":\"switch.thermobench_heatpumpsn_house_boiler1_on\"} \
       http://127.0.0.1:8123/api/services/switch/turn_off"}'
-curl localhost:8081/api/components/boiler1/controls      # -> {"on": false, "setpoint": 60}
+curl localhost:8081/api/components/boiler1/controls   # -> {"on": true, "heat_request": ..., "setpoint": 60}
 ```
 
 ## MCP (Model Context Protocol)

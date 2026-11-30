@@ -31,7 +31,7 @@ def test_upload_yaml_scenario(api_client):
     assert j["name"] == "uploaded_test"
     assert j["running"] is False
     assert j["components"] == ["boiler1", "pump1", "rad1", "room1"]
-    assert j["controls"]["boiler1"] == ["on", "setpoint"]
+    assert j["controls"]["boiler1"] == ["heat_request", "on", "setpoint"]
     assert "temperature" in j["sensors"]["room1"]
     assert j["next"]["components"] == "/api/components"
 
