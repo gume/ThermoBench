@@ -12,6 +12,7 @@ COPY thermobench ./thermobench
 COPY scenarios ./scenarios
 COPY tests ./tests
 COPY runtime ./runtime
+COPY docs ./docs
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 

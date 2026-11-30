@@ -1,5 +1,7 @@
 # Controllers (pods)
 
+> Part of the ThermoBench guides — index and task map: [docs/README.md](README.md).
+
 The simulator only models the plant. The **brains** that drive it are separate: a
 controller reads sensors, decides, and writes controls. In ThermoBench those are called
 **controllers** (containers or processes; internally "pods").
@@ -194,6 +196,47 @@ The emulation also has an optional **HA stub** (`HPN_HA_STUB=1`, default on): Ho
 Assistant normally publishes retained `ON` commands every ~5 minutes to keep the
 circuits alive, so with no HA in the stack the stub sends those keep-alives itself. Set
 `HPN_HA_STUB=0` when a real HA (or your own publisher) drives the controller.
+
+### Start the HeatpumpsN pod
+
+Four commands, from the runtime host's service folder (or through the tunnel with the
+`curl` equivalents):
+
+```bash
+# 1. once per host: enable the modules and build the pod image
+#    config/tb.env: TB_MODULES="mqtt controllers homeassistant screenshot"
+bin/tbctl install
+bin/tbctl up                        # simulator, agent, broker (+ HA if enabled)
+
+# 2. load the scenario the pod is written for
+curl -s -X POST "http://localhost:8081/api/scenario?run=1&save=1" \
+     -H 'Content-Type: text/yaml' --data-binary @scenarios/heatpumpsn_house.yaml
+
+# 3. start the pod (passes the "controllers" profile for this service only, so it works
+#    even if "controllers" is not in TB_MODULES)
+bin/tbctl ctl heatpumpsn up
+
+# 4. check that it is alive and driving the plant
+bin/tbctl controllers | jq '.local[] | {name, running, status}'
+curl -s http://localhost:8081/api/components/boiler1/controls | jq '.controls'
+curl -s http://localhost:8081/api/sensors | jq '.sensors["boiler1.burner_on"]'
+```
+
+`POST /rapi/controllers/heatpumpsn/up` is the same thing over HTTP, and
+`bin/tbctl ctl heatpumpsn down` (`POST …/down`) stops it — the plant keeps running with
+the last control values, which is exactly what "pods may come and go" means.
+
+Settings, all optional, in `config/tb.env` (or the environment of `bin/tbctl up`):
+
+| variable | default | meaning |
+|---|---|---|
+| `HPN_HA_STUB` | `1` | emulate Home Assistant's keep-alive ON repetitions; set `0` once real HA automations do it |
+| `HPN_FLOOR_SETPOINT` | `35` | floor forward temperature the pod chases (°C) |
+| `HPN_TICK_S` | `2` | wall-clock seconds per control cycle |
+| `MQTT_HOST` / `MQTT_PORT` | `mosquitto` / `1883` | broker, by compose service name |
+
+The pod has no host port and no dependency on the broker container: it retries until it
+can connect, so it also works against a broker on another machine.
 
 ### Running the demo
 

@@ -1,5 +1,7 @@
 # API workflow
 
+> Part of the ThermoBench guides — index and task map: [docs/README.md](README.md).
+
 The simulator API is documented live: `GET /docs` (Swagger UI), `GET /api/openapi.json`
 (OpenAPI 3.0), `GET /api/component-types`, `GET /api/scenario/schema`. This page is the
 same story as a sequence of `curl` calls, against the tunnel (`localhost:8081`).

@@ -1,5 +1,7 @@
 # Getting started: install the remote runtime, connect, run features
 
+> Part of the ThermoBench guides — index and task map: [docs/README.md](README.md).
+
 This walkthrough takes you from an empty headless host to a running simulation you
 control from your dev machine (browser included), using only the HTTP tunnel —
 no git and no scp required (both remain available as options).
@@ -193,6 +195,14 @@ curl -s http://localhost:8081/api/scenario/schema | jq '.properties | keys'
 curl -s http://localhost:8091/rapi/openapi.json | jq '.paths | keys'
 ```
 
+The written guides ship with the build too, so the runtime answers with them before you
+open the repository:
+
+```bash
+curl -s http://localhost:8081/api/guides | jq '.docs[] | {name, title}'
+curl -s http://localhost:8081/api/guides/README.md       # the index ("I want to …")
+```
+
 Build a scenario of your own from the component catalogue, upload it and run it — the
 whole loop in three calls:
 
@@ -204,8 +214,10 @@ curl -s -X POST http://localhost:8081/api/components/boiler1/controls/setpoint \
      -H 'Content-Type: application/json' -d '{"value": 62}'
 ```
 
-More: [API.md](API.md) (the workflow as curl calls) and [SCENARIO.md](SCENARIO.md) (the
-file format).
+More: [API.md](API.md) (the workflow as curl calls), [SCENARIO.md](SCENARIO.md) (the file
+format), [SIMULATION.md](SIMULATION.md) (start/stop/speed/history) and
+[MODULES.md](MODULES.md) (the container layer). The full index is
+[docs/README.md](README.md).
 
 ## 9. Run a controller pod against the simulation
 
@@ -287,6 +299,9 @@ Add that URL and token to your MCP client (header `Authorization: Bearer <token>
 fetch them again any time with `bin/tbctl ha mcp`.
 
 Details, the token model and every script: [HOME_ASSISTANT.md](HOME_ASSISTANT.md).
+Making the instance yours — dashboards, automations, editing `configuration.yaml` without
+sudo, themes, `/local/` files, pinning the image:
+[HOME_ASSISTANT.md § Customizing Home Assistant](HOME_ASSISTANT.md#customizing-home-assistant).
 
 ## 11. Stop / clean up
 

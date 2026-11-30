@@ -316,6 +316,43 @@ def build_spec(server_url: str = "/") -> dict:
                     "responses": {"200": _json("OpenAPI 3.0 document")},
                 }
             },
+            "/api/guides": {
+                "get": {
+                    "tags": ["docs"],
+                    "summary": "The written guides that ship with this build",
+                    "description": "One entry per markdown page in `docs/` (name, title, "
+                                   "size, URL, and which one is the index). Read one with "
+                                   "`GET /api/guides/<name>.md`; the same files are in the "
+                                   "repository under `docs/`.",
+                    "responses": {"200": _json("guide list", {
+                        "type": "object",
+                        "properties": {"ok": {"type": "boolean"},
+                                       "index": {"type": "string", "nullable": True},
+                                       "docs": {"type": "array", "items": {
+                                           "type": "object",
+                                           "properties": {
+                                               "name": {"type": "string"},
+                                               "title": {"type": "string"},
+                                               "bytes": {"type": "integer"},
+                                               "path": {"type": "string"}}}}}})},
+                }
+            },
+            "/api/guides/{name}": {
+                "get": {
+                    "tags": ["docs"],
+                    "summary": "One guide, as markdown",
+                    "description": "The how-to pages: scenario setup, running a simulation, "
+                                   "controllers, Home Assistant, modules and the API "
+                                   "workflow. `text/markdown`, no path escape out of `docs/`.",
+                    "parameters": [{"name": "name", "in": "path", "required": True,
+                                    "schema": {"type": "string"},
+                                    "example": "SCENARIO.md"}],
+                    "responses": {"200": {"description": "the markdown page",
+                                          "content": {"text/markdown": {
+                                              "schema": {"type": "string"}}}},
+                                  "404": _err("unknown guide")},
+                }
+            },
             "/api/scenario": {
                 "get": {
                     "tags": ["scenario"],

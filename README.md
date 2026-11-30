@@ -262,12 +262,18 @@ Dev-side shortcuts (through the tunnel): `bin/tbctl rapi <path>`,
 
 ## Documentation
 
+Start at [docs/README.md](docs/README.md) — it is the index, with an "I want to …" table.
+The guides themselves are served by the running simulator (`GET /api/guides`), so they
+travel with the build:
+
 | document | content |
 |---|---|
 | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | install the runtime on a headless host, tunnel in, run the first simulation |
+| [docs/SIMULATION.md](docs/SIMULATION.md) | what starting a simulation means, start/stop/restart, live vs stepped, speed, history, logs |
 | [docs/SCENARIO.md](docs/SCENARIO.md) | scenario file reference: components, ports, parameters, the `mqtt:` mapping, examples |
-| [docs/CONTROLLERS.md](docs/CONTROLLERS.md) | controller pods: lifecycle, local vs remote, writing your own, the HeatpumpsN pod |
-| [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md) | the Home Assistant module: onboarding and tokens over the API, the MQTT bridge, integration scripts, the HeatpumpsN blueprint |
+| [docs/CONTROLLERS.md](docs/CONTROLLERS.md) | controller pods: lifecycle, starting HeatpumpsN, local vs remote, writing your own |
+| [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md) | the Home Assistant module: onboarding and tokens over the API, the MQTT bridge, integration scripts, MCP, **customizing Home Assistant** |
+| [docs/MODULES.md](docs/MODULES.md) | modules: what exists, enabling/disabling, ports, volumes, extra repositories, refreshing from GitHub |
 | [docs/API.md](docs/API.md) | the REST API as a workflow: build a scenario, upload, run, drive it |
 
 The API documents itself, always in sync with the running build:
@@ -278,6 +284,7 @@ The API documents itself, always in sync with the running build:
 | `GET /api/openapi.json` | OpenAPI 3.0 document, quick start included |
 | `GET /api/component-types` | every component type with controls, sensors, params, ports |
 | `GET /api/scenario/schema` | JSON Schema for scenario files (+ the same type catalogue) |
+| `GET /api/guides` `·` `/api/guides/<name>.md` | the guides above, as markdown |
 | `GET /rapi/docs`, `/rapi/openapi.json` | the same for the runtime agent |
 
 `bin/tbctl docs` prints all of these URLs for the current tunnel ports.
@@ -341,7 +348,9 @@ then restart (`POST /rapi/restart` or `bin/tbctl restart`).
   `bin/tbctl shot`.
 
 Extra modules can be separate git repos: list them in `TB_EXTRA_REPOS`; they are
-cloned into `modules.d/` and enabled by folder name in `TB_MODULES`.
+cloned into `modules.d/` and enabled by folder name in `TB_MODULES`. Full reference —
+profiles, ports, volumes, writing your own module, refreshing from GitHub:
+[docs/MODULES.md](docs/MODULES.md).
 
 ## Running the tests — on the remote host
 
@@ -349,14 +358,16 @@ The test suite is part of the simulator image (`tests/` + `pytest` are installed
 the image and bind-mounted), so tests run on the target, not on the dev machine:
 
 ```bash
-bin/tbctl ratest                 # via the tunnel: POST localhost:8090/rapi/test
+bin/tbctl ratest                 # via the tunnel: POST localhost:8091/rapi/test
 # or directly:
-curl -s -X POST "http://localhost:8090/rapi/test?args=-q"
+curl -s -X POST "http://localhost:8091/rapi/test?args=-q"
 # or over ssh:
 bin/tbctl test                   # forwards to the remote when TB_HOST is set
 ```
 
-Expected: `65 passed` (components, engine, scenario validation, REST API, runtime agent).
+Expected: `168 passed` — components, engine, scenario validation, REST API, MQTT mapping
+and payloads, the HA bridge discovery contract, controller emulation, runtime agent, and
+the diagram layout.
 
 ## Configuration reference (`config/tb.env`)
 
@@ -372,6 +383,10 @@ Expected: `65 passed` (components, engine, scenario validation, REST API, runtim
 | `TB_EXTRA_REPOS` | empty | extra module repos (git URLs) cloned into `modules.d/` |
 | `TB_MQTT_PORT` / `TB_HA_PORT` | 1884 / 8124 | module host ports (host-level services often use 1883/8123) |
 | `TB_MQTT_HOST` | empty | broker for the simulator's MQTT bridge; `172.17.0.1` = the host's own broker |
+| `TB_HA_IMAGE` | `ghcr.io/home-assistant/home-assistant:stable` | pin a Home Assistant release instead of following `stable` |
+| `TZ` | `UTC` | time zone of the Home Assistant container |
+| `TB_AUTOSTART` | `0` | `1` starts the live clock together with the container |
+| `HPN_HA_STUB` / `HPN_FLOOR_SETPOINT` / `HPN_TICK_S` | 1 / 35 / 2 | HeatpumpsN pod: emulate HA keep-alive, floor setpoint, control cycle |
 | `TB_MODE` | auto | `docker` or `venv` runtime mode |
 | `TB_REPO` / `TB_INSTALL_URL` | github URLs | used by `install.sh` / `refresh` |
 

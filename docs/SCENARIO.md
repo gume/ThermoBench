@@ -1,5 +1,7 @@
 # Scenario reference
 
+> Part of the ThermoBench guides — index and task map: [docs/README.md](README.md).
+
 A scenario is one YAML (or JSON) document that describes the plant: its components and
 the connections between their ports. The simulator loads it, steps it, and exposes
 everything over the API. Two scenarios ship with the repo:
@@ -11,6 +13,31 @@ everything over the API. Two scenarios ship with the repo:
 
 Machine-readable companion: `GET /api/scenario/schema` (JSON Schema, with the full
 component catalogue under `x-component-types`) and `GET /api/component-types`.
+
+## From a file to a running plant
+
+A scenario is just a file; three calls take it live, and nothing is written to disk unless
+you ask for it:
+
+```bash
+# 1. validate without touching the running simulation (rejected scenarios change nothing)
+curl -s -X POST "http://localhost:8081/api/scenario?run=0" \
+     -H 'Content-Type: text/yaml' --data-binary @my_house.yaml | jq
+
+# 2. make it the active scenario, start the clock, and keep the file for later
+curl -s -X POST "http://localhost:8081/api/scenario?run=1&save=1" \
+     -H 'Content-Type: text/yaml' --data-binary @my_house.yaml | jq '.components'
+
+# 3. drive it
+curl -s http://localhost:8081/api/status | jq '{name, running, sim_time}'
+curl -s http://localhost:8081/api/components/boiler1/controls | jq .controls
+```
+
+`?save=1` writes the upload into `scenarios/` (that is what makes it survive a container
+restart, and what `TB_SCENARIO` can point at); without it the scenario only lives in
+memory. Uploading is also how you switch scenarios at runtime — the MQTT mapping and the
+Home Assistant bridge re-bind on their own. Lifecycle details (start/stop/restart, speed,
+history): [SIMULATION.md](SIMULATION.md).
 
 ## Document structure
 

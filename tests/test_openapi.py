@@ -12,7 +12,7 @@ def test_openapi_document(api_client):
     # the paths a client needs to get from zero to a running scenario
     for path in ("/api/component-types", "/api/scenario/schema", "/api/scenario",
                  "/api/sim/start", "/api/components", "/api/components/{cid}/controls/{name}",
-                 "/api/sensors", "/api/diagram.svg"):
+                 "/api/sensors", "/api/diagram.svg", "/api/guides", "/api/guides/{name}"):
         assert path in spec["paths"], path
     assert "post" in spec["paths"]["/api/scenario"]
     # the quick start explains the workflow

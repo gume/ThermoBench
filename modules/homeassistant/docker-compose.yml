@@ -10,8 +10,10 @@
 # service folder, git-ignored). Nothing is installed on the host.
 services:
   homeassistant:
-    # "stable" is the latest release of Home Assistant.
-    image: ghcr.io/home-assistant/home-assistant:stable
+    # "stable" is the latest release of Home Assistant. Pin a version with
+    # TB_HA_IMAGE in config/tb.env, e.g.
+    #   TB_HA_IMAGE=ghcr.io/home-assistant/home-assistant:2026.11.0
+    image: ${TB_HA_IMAGE:-ghcr.io/home-assistant/home-assistant:stable}
     container_name: thermobench-ha
     profiles: ["homeassistant"]
     restart: unless-stopped

@@ -62,6 +62,7 @@ if [ -f "$TB_HOME/config/tb.env" ]; then . "$TB_HOME/config/tb.env"; fi
 : "${TB_SCENARIO:=scenarios/demo_house.yaml}"
 : "${TB_MODULES:=}"
 : "${TB_EXTRA_REPOS:=}"
+: "${TB_HA_IMAGE:=ghcr.io/home-assistant/home-assistant:stable}"
 : "${TB_MODE:=auto}"
 
 # docker compose interpolates ${VAR} from the environment, so the settings below must
@@ -69,6 +70,7 @@ if [ -f "$TB_HOME/config/tb.env" ]; then . "$TB_HOME/config/tb.env"; fi
 # know which module compose files and profiles belong to the stack).
 export TB_PORT TB_RUNTIME_PORT TB_SCENARIO TB_MODULES TB_MQTT_PORT TB_HA_PORT TB_MQTT_HOST
 export SHOT_URL HPN_HA_STUB HPN_FLOOR_SETPOINT HPN_TICK_S
+export TB_HA_IMAGE TZ
 
 log() { printf '[tbctl] %s\n' "$*"; }
 die() { printf '[tbctl] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -397,9 +399,13 @@ Documentation endpoints (open in a browser through the tunnel):
   component types http://localhost:$TB_PORT/api/component-types
   runtime agent   http://localhost:$TB_RUNTIME_PORT/rapi/docs
                   http://localhost:$TB_RUNTIME_PORT/rapi/openapi.json
+  guides (markdown)
+                  http://localhost:$TB_PORT/api/guides      (index, the how-to pages)
+                  http://localhost:$TB_PORT/api/guides/README.md
   dashboard       http://localhost:$TB_PORT/
-Markdown docs in the repo: README.md, docs/GETTING_STARTED.md, docs/SCENARIO.md,
-docs/CONTROLLERS.md, docs/API.md, docs/HOME_ASSISTANT.md
+Markdown docs in the repo: docs/README.md (index), docs/GETTING_STARTED.md,
+docs/SIMULATION.md, docs/SCENARIO.md, docs/CONTROLLERS.md, docs/HOME_ASSISTANT.md,
+docs/MODULES.md, docs/API.md
 EOF
 }
 

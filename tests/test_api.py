@@ -151,3 +151,32 @@ def test_restart_via_api(api_client):
     assert r.get_json()["running"] is False
     r = api_client.get("/api/sensors")
     assert r.get_json()["sensors"]["living.temperature"] == 18.5
+
+
+# ---- the guides that ship with the build -------------------------------------
+def test_guides_are_listed_with_titles(api_client):
+    j = api_client.get("/api/guides").get_json()
+    assert j["ok"] is True
+    names = [d["name"] for d in j["docs"]]
+    # the how-to pages the project ships: index, start, run, scenario, controllers, HA, modules
+    for name in ("README.md", "GETTING_STARTED.md", "SIMULATION.md", "SCENARIO.md",
+                 "CONTROLLERS.md", "HOME_ASSISTANT.md", "MODULES.md", "API.md"):
+        assert name in names, name
+    assert j["index"] == "/api/guides/README.md"
+    first = next(d for d in j["docs"] if d["name"] == "SCENARIO.md")
+    assert first["title"].lower().startswith("scenario")
+    assert first["bytes"] > 1000
+
+
+def test_guide_is_served_as_markdown(api_client):
+    r = api_client.get("/api/guides/SIMULATION.md")
+    assert r.status_code == 200
+    assert r.content_type.startswith("text/markdown")
+    text = r.get_data(as_text=True)
+    assert text.startswith("# Running a simulation")
+    assert "/api/sim/start" in text
+
+
+def test_unknown_guide_and_path_escape_are_refused(api_client):
+    assert api_client.get("/api/guides/NOPE.md").status_code == 404
+    assert api_client.get("/api/guides/../thermobench/api.py").status_code == 404

@@ -27,6 +27,7 @@ services:
       - ./runtime:/app/runtime:ro
       - ./controllers:/app/controllers:ro   # controller pods: code + metadata (tests import them)
       - ./modules:/app/modules:ro           # module scripts (tests import the HA bridge)
+      - ./docs:/app/docs:ro                 # the written guides, served at /api/guides
     environment:
       TB_SCENARIO: ${TB_SCENARIO:-scenarios/demo_house.yaml}
       TB_MQTT_HOST: ${TB_MQTT_HOST:-}   # set by the mqtt module override

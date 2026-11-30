@@ -1,5 +1,7 @@
 # Home Assistant module
 
+> Part of the ThermoBench guides — index and task map: [docs/README.md](README.md).
+
 The simulator's job is the plant. Home Assistant is where you *use* it: dashboards,
 automations, history and the HeatpumpsN blueprint, next to the devices of a real house.
 This module runs Home Assistant next to the simulation and connects the two.
@@ -226,6 +228,138 @@ Assistant, exactly like a person would in the UI.
 Options on the integration (Settings → Devices & services → Model Context Protocol):
 expose all LLM APIs or only Assist, require admin, read-only. The defaults the module
 writes are "all LLM APIs", admin required, not read-only.
+
+## Customizing Home Assistant
+
+The instance is a normal Home Assistant with a normal `/config` folder — you can use it
+like any installation. The only rule is that the folder belongs to the module:
+
+```
+volumes/homeassistant/            # bind mount -> /config inside the container
+  configuration.yaml              # the default set, plus !include of the files below
+  automations.yaml  scripts.yaml  scenes.yaml  secrets.yaml
+  blueprints/automation/…         # the HeatpumpsN blueprint lands here
+  www/                            # files served at /local/<file>
+  .storage/                       # everything the UI creates (dashboards, entities, tokens)
+  home-assistant_v2.db            # recorder database
+```
+
+### Edit files without sudo
+
+`/config` is owned by root inside the container, so from the runtime host you would need
+sudo — which is exactly what this project avoids. Three ways in, in order of convenience:
+
+| way | how |
+|---|---|
+| **the UI** (recommended) | Settings → Devices & services / Automations / Dashboards. The UI writes `.storage/` and `automations.yaml` itself; nothing to restart |
+| **through the runtime API** | `POST /rapi/upload?path=volumes/homeassistant/configuration.yaml` with the file as the raw body; `GET /rapi/file?path=…` reads it back |
+| **inside the container** | `bin/tbctl logs`-style access: `docker exec -it thermobench-ha vi /config/configuration.yaml` (root inside the container) |
+
+```bash
+# push a configuration.yaml from the dev machine, then reload Home Assistant
+curl -s -X POST --data-binary @my-home-assistant.yaml \
+     'http://localhost:8091/rapi/upload?path=volumes/homeassistant/configuration.yaml'
+curl -s -X POST http://localhost:8091/rapi/ha/start      # recreate if the image changed
+docker restart thermobench-ha                            # or just restart the process
+```
+
+For YAML-only changes Home Assistant can also reload in place: **Developer tools → YAML →
+Restart** (or *Reload* for automations/scenes/scripts), which is faster and keeps the
+database.
+
+### Dashboards
+
+Create them in the UI (*Settings → Dashboards → Add dashboard*, then *Edit* in the corner
+of the page). Nothing in this project manages them, and the bridge adds no cards of its
+own: you drag the entities you care about. Useful starting points:
+
+* one card per device (`ThermoBench heatpumpsn_house`) — Home Assistant groups all 69
+  entities under it, so a device page already reads like a plant overview;
+* an *Entities* card filtered on `thermobench` for a wall-panel style view;
+* a *History graph* card on `sensor.…_living_temperature` next to
+  `sensor.…_boiler1_supply_temp` to see the plant follow the controller.
+
+Dashboards live in `.storage/lovelace*`; they are part of the volume and survive restarts.
+Raw YAML dashboards are possible (`lovelace: mode: yaml` in `configuration.yaml`, file in
+`/config`), but the UI mode is what this setup uses.
+
+### Automations, scripts and blueprints
+
+* Automations created in the UI are stored in `automations.yaml` (already `!include`d).
+* The HeatpumpsN blueprint is installed by `bin/tbctl ha run heatpumpsn` into
+  `blueprints/automation/heatpumpsn/heating_keepalive.yaml`; create one automation per
+  heating switch from it (see the MCP section and [CONTROLLERS.md](CONTROLLERS.md)).
+* `secrets.yaml` exists and is usable with `!secret` — do not put tokens in
+  `configuration.yaml`, the runtime stores its own under `state/homeassistant.json` for the
+  same reason.
+
+### Themes and static files
+
+`configuration.yaml` already loads `themes/` (`!include_dir_merge_named themes`), so drop a
+theme YAML there and select it in your profile. Files in `www/` are served at
+`http://localhost:8124/local/<file>` — handy for a floor-plan image on a dashboard:
+
+```bash
+curl -s -X POST --data-binary @floorplan.png \
+     'http://localhost:8091/rapi/upload?path=volumes/homeassistant/www/floorplan.png'
+docker restart thermobench-ha      # Home Assistant mounts /local when it starts
+# then use /local/floorplan.png in a Picture Elements card
+```
+
+Verified on the running stack: a file dropped into `www/` while Home Assistant is up
+returns 404 until the container restarts, and 200 afterwards. Themes in `themes/` are
+re-read on restart as well.
+
+### Integrations
+
+Anything Home Assistant offers works in the container: *Settings → Devices & services →
+Add integration*. Two that this project cares about:
+
+| integration | settings inside the stack |
+|---|---|
+| MQTT | broker `mosquitto`, port `1883`, no credentials (the `mqtt` module is open inside the compose network); the `mqtt` script does this for you |
+| Model Context Protocol | installed by the `mcp` script, token in `state/homeassistant.json` |
+
+Two limits worth knowing: the supervisor is not installed (so **add-ons are not
+available** — no ESPHome dashboard, no Mosquitto add-on, no File editor; the broker is a
+module instead), and custom components must be placed under
+`volumes/homeassistant/custom_components/<name>/` and picked up with a restart.
+
+If you want Home Assistant to talk to a *real* MQTT broker or real devices instead of the
+simulation, install the integration pointing at that broker and simply stop the
+`ha-bridge` container — the simulated entities disappear, everything else keeps working.
+
+### Image version and time zone
+
+```bash
+# config/tb.env — pin a release instead of following :stable
+TB_HA_IMAGE=ghcr.io/home-assistant/home-assistant:2026.11.0
+TZ=Europe/Berlin
+
+bin/tbctl up        # recreates the container with the new image / time zone
+```
+
+`bin/tbctl up` pulls the tag if it is not present locally. To go back to the latest
+release, delete the `TB_HA_IMAGE` line and run `bin/tbctl up` again.
+
+### Backups, reset, logs
+
+```bash
+# backup: everything that matters is one folder
+tar czf ha-backup.tgz -C volumes homeassistant
+
+# reset (loses users, tokens, dashboards and history — the module re-onboards cleanly)
+docker stop thermobench-ha && rm -rf volumes/homeassistant
+bin/tbctl ha onboard && bin/tbctl ha run mqtt && bin/tbctl ha run bridge
+
+# logs: container stdout, or the file Home Assistant writes itself
+bin/tbctl logs homeassistant
+curl -s 'http://localhost:8091/rapi/file?path=volumes/homeassistant/home-assistant.log' | jq -r .content | tail -50
+```
+
+The recorder database (`home-assistant_v2.db`, ~18 MB after a day here) is the only file
+that grows: prune it with `recorder: purge_keep_days: 7` in `configuration.yaml`, or
+exclude noisy entities with `recorder: exclude: entity_globs:`.
 
 ## Endpoints
 

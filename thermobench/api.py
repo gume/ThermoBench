@@ -16,6 +16,7 @@ from .openapi import build_spec, component_catalog, scenario_json_schema
 from .scenario import ScenarioError, _yaml_load, validate_scenario
 
 SCENARIO_DIR = Path(__file__).resolve().parents[1] / "scenarios"
+DOCS_DIR = Path(__file__).resolve().parents[1] / "docs"
 
 
 def _truthy(value) -> bool:
@@ -141,6 +142,41 @@ def make_api(engine) -> Blueprint:
     @bp.get("/openapi.json")
     def openapi_json():
         resp = jsonify(build_spec(server_url=request.script_root or "/"))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    # ---- the written guides, served from docs/ ------------------------------------
+    # The OpenAPI document describes the endpoints; these are the how-to pages that
+    # ship with the same build, so a client on the other side of the tunnel can read
+    # them without the repository.
+    def _guide_files() -> list[Path]:
+        if not DOCS_DIR.is_dir():
+            return []
+        return sorted(DOCS_DIR.glob("*.md"), key=lambda p: (p.name != "README.md", p.name))
+
+    @bp.get("/guides")
+    def guides():
+        out = []
+        for p in _guide_files():
+            try:
+                text = p.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            title = next((ln.lstrip("# ").strip() for ln in text.splitlines()
+                          if ln.startswith("# ")), p.stem)
+            out.append({"name": p.name, "title": title, "bytes": len(text),
+                        "path": f"/api/guides/{p.name}"})
+        return jsonify({"ok": True,
+                        "docs": out,
+                        "index": (f"/api/guides/README.md" if (DOCS_DIR / "README.md").exists()
+                                  else None)})
+
+    @bp.get("/guides/<path:name>")
+    def guide(name):
+        p = (DOCS_DIR / name).resolve()
+        if DOCS_DIR.resolve() not in p.parents or not p.is_file():
+            return err(EngineError(f"unknown guide '{name}' (see /api/guides)"), 404)
+        resp = Response(p.read_text(encoding="utf-8"), mimetype="text/markdown")
         resp.headers["Cache-Control"] = "no-store"
         return resp
 
