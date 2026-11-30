@@ -82,14 +82,48 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
         return p
 
     def compose_args() -> list:
-        args = ["-f", str(TB_HOME / "docker-compose.yml")]
+        files = ["-f", str(TB_HOME / "docker-compose.yml")]
+        profiles = []
         for m in app.config["TB_MODULES"]:
-            args += ["--profile", m]
+            profiles += ["--profile", m]
             for cand in (TB_HOME / "modules" / m / "docker-compose.yml",
                          TB_HOME / "modules.d" / m / "docker-compose.yml"):
                 if cand.exists():
-                    args += ["-f", str(cand)]
-        return args
+                    files += ["-f", str(cand)]
+        return [*files, "--project-directory", host_project_dir(), *profiles]
+
+    def host_project_dir() -> str:
+        """TB_HOME as the docker daemon sees it (the host path).
+
+        The agent runs inside a container where TB_HOME is a bind mount (e.g.
+        /srv/thermobench), but the daemon resolves relative bind sources on the
+        host. Without this, `docker compose` run by the agent would create empty
+        /srv/... directories on the host instead of mounting the service folder.
+        """
+        if app.config["MODE"] != "docker":
+            return str(TB_HOME)
+        cached = app.config.get("HOST_PROJECT_DIR")
+        if cached is not None:
+            return cached
+        result = str(TB_HOME)
+        try:
+            r = run(["docker", "inspect", os.uname().nodename, "--format",
+                     "{{range .Mounts}}{{.Source}}|{{.Destination}}{{println}}{{end}}"],
+                    timeout=30)
+            want = str(TB_HOME).rstrip("/")
+            for line in (r.stdout or "").splitlines():
+                src, _, dst = line.partition("|")
+                if dst.strip().rstrip("/") == want:
+                    result = src.strip()
+                    break
+            else:
+                log_warn = ("could not determine the host path of the service folder; "
+                            "compose bind mounts may be wrong")
+                print(f"[runtime-agent] WARN: {log_warn}", flush=True)
+        except Exception as e:
+            print(f"[runtime-agent] WARN: host path detection failed: {e}", flush=True)
+        app.config["HOST_PROJECT_DIR"] = result
+        return result
 
     def run(cmd, timeout=300, cwd=None):
         return subprocess.run(cmd, cwd=cwd or TB_HOME, capture_output=True,
@@ -182,8 +216,8 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
     @app.get("/rapi/health")
     def health():
         return jsonify({"ok": True, "agent": "thermobench-runtime", "mode": app.config["MODE"],
-                        "tb_home": str(TB_HOME), "modules": app.config["TB_MODULES"],
-                        "time": time.time()})
+                        "tb_home": str(TB_HOME), "host_dir": host_project_dir(),
+                        "modules": app.config["TB_MODULES"], "time": time.time()})
 
     # ---- stack management --------------------------------------------------------
     @app.get("/rapi/status")

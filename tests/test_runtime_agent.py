@@ -31,6 +31,7 @@ def test_health(client, sandbox):
     assert j["ok"] is True
     assert j["mode"] == "venv"
     assert j["tb_home"] == str(sandbox)
+    assert j["host_dir"] == str(sandbox)  # venv mode: no container indirection
 
 
 def test_status_venv_mode(client):
