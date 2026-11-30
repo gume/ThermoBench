@@ -180,7 +180,13 @@ Input ports declare how multiple connections merge: `sum` (e.g. room heat), `ave
 | `radiator` | — | `heat_kw`, `return_temp`, `mean_temp` | `rated_power_kw`, `nominal_delta_t`, `exponent` | in: `supply_temp`, `flow`, `room_temp`; out: `return_temp`, `heat_kw` |
 | `floor` | — | `heat_kw`, `slab_temp`, `return_temp` | `slab_capacity_kj_per_k`, `pipe_ua_w_per_k`, `floor_ua_w_per_k` | in: `supply_temp`, `flow`, `room_temp`; out: `return_temp`, `heat_kw` |
 | `ac` | `on`, `mode` (`heat`/`off`), `setpoint` | `heat_kw`, `elec_kw`, `running`, `energy_kwh` | `rated_heat_kw`, `cop`, `hysteresis_c`, `lag_s` | in: `room_temp`; out: `heat_kw` |
-| `room` | `setpoint` | `temperature`, `heat_in_kw`, `loss_kw` | `volume_m3`, `ua_w_per_k`, `internal_capacity_kj_per_k`, `outdoor_temp`, `solar_gain_kw` | in: `heat_kw` (sum), `outdoor_temp`; out: `temperature` |
+| `room` | `setpoint` (inert comfort reference) | `temperature`, `heat_in_kw`, `loss_kw` | `volume_m3`, `ua_w_per_k`, `internal_capacity_kj_per_k`, `outdoor_temp`, `solar_gain_kw` | in: `heat_kw` (sum), `outdoor_temp`; out: `temperature` |
+
+Rooms are **passive**: a room has no thermostat and never switches heating. It integrates
+the heat its emitters deliver, loses heat through its envelope and reports
+`temperature`; whatever decides heating is a controller (pod) or the AC unit's own
+`setpoint`. The room's `setpoint` control is an inert comfort reference — writing it does
+not change the simulation.
 
 ### Extending with your own components
 

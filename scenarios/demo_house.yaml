@@ -1,6 +1,10 @@
 # ThermoBench demo scenario: a two-room house with two heating circuits.
 # Living circuit: pump1 + mixer1 -> radiator + floor heating (+ AC as an extra
 # air-side heat source). Bedroom circuit: pump2 + mixer2 -> radiator.
+#
+# Rooms are passive (no thermostats): they integrate the heat their emitters deliver and
+# report a temperature. The `setpoint` values on the rooms below are comfort references
+# only and never switch anything; the AC unit has its own setpoint that does control it.
 name: demo_house
 
 time:

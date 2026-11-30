@@ -35,6 +35,7 @@
 #   shot <url> <out.png>         screenshot of a page via the runtime API
 #   ratest [pytest-args]         run the test suite ON THE REMOTE HOST
 #                                (POST /rapi/test, inside the simulator container)
+#                                extra args narrow the run, e.g. "-q -k controller"
 #   controllers | pods           list controller pods (local + registered remote)
 #   ctl <name> up|down           start/stop one controller container
 #   docs                         URLs of the API documentation (Swagger UI)
@@ -338,7 +339,9 @@ cmd_shot() {
 cmd_ratest() {
   local args="${1:-}"
   log "running tests on the remote host (via runtime API)..."
-  curl -sS -X POST "http://localhost:$TB_RUNTIME_PORT/rapi/test${args:+?args=$args}"
+  # -G moves --data-urlencode into the query string, so args with spaces survive
+  curl -sS -X POST -G "http://localhost:$TB_RUNTIME_PORT/rapi/test" \
+    --data-urlencode "args=${args}"
   echo
 }
 

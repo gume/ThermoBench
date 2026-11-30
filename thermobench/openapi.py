@@ -17,6 +17,25 @@ API_VERSION = "1.0.0"
 DOCS_PATH = "/docs"
 SPEC_PATH = "/api/openapi.json"
 
+# The example a client copies to start from. It is validated against the loader by
+# tests/test_openapi.py, so the documentation cannot drift from the model.
+QUICKSTART_SCENARIO = """name: my_house
+time: {dt: 5, tick_interval: 1.0, max_dt: 10, history: 7200}
+weather: {outdoor_temp: -3.0}
+components:
+  - {id: boiler1, type: boiler, params: {rated_power_kw: 24}, controls: {on: true, setpoint: 60}}
+  - {id: pump1, type: pump, params: {rated_flow_lpm: 8}}
+  - {id: rad1, type: radiator, params: {rated_power_kw: 2, circuit: rad1}}
+  - {id: room1, type: room, params: {volume_m3: 45, ua_w_per_k: 40}}
+connections:
+  - {from: boiler1.supply_temp, to: rad1.supply_temp}
+  - {from: pump1.flow, to: rad1.flow}
+  - {from: pump1.flow, to: boiler1.flow}
+  - {from: rad1.return_temp, to: boiler1.return_temp}
+  - {from: rad1.heat_kw, to: room1.heat_kw}
+  - {from: room1.temperature, to: rad1.room_temp}
+"""
+
 QUICKSTART = """
 # ThermoBench simulator API
 
@@ -34,19 +53,7 @@ steps them and exposes every control, sensor and parameter over HTTP.
 3. Write YAML or JSON:
 
 ```yaml
-name: my_house
-time: {dt: 5, tick_interval: 1.0, max_dt: 10, history: 7200}
-weather: {outdoor_temp: -3.0}
-components:
-  - {id: boiler1, type: boiler, params: {rated_power_kw: 24}, controls: {on: true, setpoint: 60}}
-  - {id: pump1, type: pump, params: {circuit: rad1, flow_lpm: 8}}
-  - {id: rad1, type: radiator, params: {circuit: rad1}}
-  - {id: room1, type: room, params: {volume_m3: 45, circuit: rad1}}
-connections:
-  - {from: boiler1.supply_temp, to: rad1.supply_temp}
-  - {from: pump1.flow, to: rad1.flow}
-  - {from: rad1.heat_kw, to: room1.heat_kw}
-  - {from: room1.temperature, to: rad1.room_temp}
+""" + QUICKSTART_SCENARIO + """
 ```
 
 ## Upload and run it

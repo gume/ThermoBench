@@ -1,5 +1,6 @@
 """The API describes itself: OpenAPI, scenario schema and the component catalogue."""
 from thermobench.component import component_types
+from thermobench.openapi import QUICKSTART_SCENARIO
 
 
 def test_openapi_document(api_client):
@@ -60,3 +61,18 @@ def test_scenario_schema(api_client):
     assert set(catalogue) == set(component_types())
     # the boiler documented in the schema carries its controls
     assert "setpoint" in catalogue["boiler"]["controls"]
+
+
+def test_the_documented_quickstart_scenario_is_valid_and_runs(api_client):
+    """The example in the spec must load, start and produce heat (docs cannot drift)."""
+    r = api_client.post("/api/scenario", data=QUICKSTART_SCENARIO,
+                        content_type="text/yaml", query_string={"run": "0"})
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()["name"] == "my_house"
+    api_client.post("/api/sim/step", json={"steps": 120})
+    sensors = api_client.get("/api/sensors").get_json()["sensors"]
+    assert sensors["boiler1.supply_temp"] > 20.0
+    assert sensors["room1.temperature"] > 18.0
+    # it is the same text the spec shows to clients
+    spec = api_client.get("/api/openapi.json").get_json()
+    assert QUICKSTART_SCENARIO.strip() in spec["info"]["description"]

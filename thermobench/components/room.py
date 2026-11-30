@@ -1,5 +1,11 @@
 """Room: air temperature sensor. Heat inputs from connected heating units are summed;
-the room loses heat to ambient through its envelope (UA)."""
+the room loses heat to ambient through its envelope (UA).
+
+The room is passive: it has no thermostat and never switches heating itself. It only
+integrates the heat its emitters deliver and reports the air temperature, which is what
+a controller reads to decide. ``setpoint`` is kept as an inert comfort reference for
+dashboards and controllers; writing it never changes the simulation.
+"""
 from __future__ import annotations
 
 from ..component import Component, FieldSpec, PortSpec, register
@@ -13,7 +19,10 @@ class Room(Component):
 
     controls = {
         "setpoint": FieldSpec("number", 21.0, 5.0, 30.0, "°C",
-                              description="Comfort setpoint (reference)"),
+                              description="Comfort reference only: the room has no "
+                                          "thermostat and never switches heating. "
+                                          "Heating follows the controllers and the AC "
+                                          "unit's own setpoint."),
     }
     sensors = {
         "temperature": FieldSpec("number", 18.0, unit="°C", description="Air temperature"),

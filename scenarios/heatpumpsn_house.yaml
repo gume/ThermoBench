@@ -10,6 +10,11 @@
 # open/close motor of the mixer. It reads the three temperatures physically mounted on
 # the plant: boiler flow (before the mixer), mixed floor flow and floor return.
 #
+# Rooms are passive: they have no thermostats and never switch heating. Their `setpoint`
+# values below are comfort references only. The heat demand comes from the controller
+# (its HA keep-alive stub in this demo), and the floor temperature it chases is its own
+# `floor_setpoint` (35 °C), not a room setpoint.
+#
 # MQTT contract (identical to the ESP32 firmware, base topic heatpumpsn/controller):
 #   controller -> plant   state/heater_physical       ON/OFF
 #                         state/pump_1_physical       ON/OFF

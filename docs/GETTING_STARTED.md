@@ -172,7 +172,8 @@ not on your dev machine:
 
 ```bash
 bin/tbctl ratest                 # POST /rapi/test  -> pytest in the simulator container
-# with args: bin/tbctl ratest "-q -x tests/test_engine.py"
+# extra pytest arguments are appended (they narrow, they do not replace the suite):
+bin/tbctl ratest "-q -k room_passive"
 ```
 
 Expected tail of the output: `115 passed`.

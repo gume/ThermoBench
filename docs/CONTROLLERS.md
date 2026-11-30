@@ -123,6 +123,10 @@ mocked hardware.
 
 ### What it controls
 
+Rooms in the simulator have no thermostats: nothing in the plant reacts to a room
+temperature on its own. The pod is what turns a temperature reading into heating, and the
+floor temperature it chases is its own `floor_setpoint` (35 °C), not a room setpoint.
+
 | output | topic (retained) | meaning |
 |---|---|---|
 | heater relay | `state/heater_physical` | boiler on/off |
