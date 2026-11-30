@@ -15,7 +15,7 @@ def test_status(api_client):
     assert j["ok"] is True
     assert j["name"] == "demo_house"
     assert j["running"] is False
-    assert j["components"] == 11
+    assert j["components"] == 12
 
 
 def test_step_and_sim_time(api_client):
@@ -95,7 +95,7 @@ def test_components_and_detail(api_client):
     r = api_client.get("/api/components")
     j = r.get_json()
     assert set(j["components"].keys()) == {
-        "boiler1", "pump1", "mixer1", "pump2", "mixer2",
+        "outside", "boiler1", "pump1", "mixer1", "pump2", "mixer2",
         "rad_living", "rad_bed", "floor_living", "ac_living", "living", "bedroom"}
     assert j["components"]["mixer1"]["controls"]["pulse_open"]["momentary"] is True
     r = api_client.get("/api/components/boiler1")
@@ -123,9 +123,9 @@ def test_state_snapshot(api_client):
     assert "temperature" in j["components"]["living"]["sensors"]
 
 
-def test_history(api_client):
+def test_series(api_client):
     api_client.post("/api/sim/step", json={"steps": 5})
-    r = api_client.get("/api/history")
+    r = api_client.get("/api/series")
     j = r.get_json()
     assert len(j["t"]) == 6  # initial + 5 steps
     assert "living.temperature" in j["series"]

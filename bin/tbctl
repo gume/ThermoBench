@@ -14,6 +14,8 @@
 # Commands:
 #   status                    stack containers + simulator status
 #   apps                      available apps, deployed apps, their state, external registry
+#   versions                  runtime + app versions: available, installed, what is stale
+#   upgrade [app...]          rebuild and restart the apps whose version changed
 #   deploy [app...]           fetch, build and start apps (no argument = the default set)
 #   app <name> deploy|up|down deploy one app / start it / stop it
 #   up|start                  start every deployed app
@@ -39,6 +41,7 @@
 #   edge [status|reload]      the single door: the host map with a live probe per
 #                             route (status), or apply an edited Caddyfile (reload)
 #   routes                    alias of `edge status`
+#   admin                     URL of the admin dashboard (versions, apps, simulation, logs)
 #   docs                      URLs of the API documentation
 #
 # Config (config/tb.env, all optional): TB_PORT (8090), the one published port of
@@ -103,6 +106,41 @@ cmd_test() {
 # ---- apps -----------------------------------------------------------------------
 cmd_apps() {
   get apps | pretty
+}
+
+cmd_versions() {
+  local json
+  json="$(curl_q "$RAPI/rapi/versions")"
+  if command -v jq >/dev/null 2>&1; then
+    printf '%s' "$json" | jq -r '
+      "runtime \(.runtime.version)  (mode \(.runtime.mode), branch \(.runtime.branch // "-"))",
+      (.apps[] | "  \(.name)\t\(.version // "-")\tinstalled \(.installed // "-")\t\(
+          if .up_to_date == true then "up to date"
+          elif .up_to_date == false then "STALE"
+          else "not deployed" end)"),
+      (if (.stale | length) == 0 then "everything deployed is current"
+       else "stale: \(.stale | join(" "))  ->  bin/tbctl upgrade" end)'
+  else
+    printf '%s\n' "$json"
+  fi
+}
+
+cmd_upgrade() {
+  local body="{}"
+  if [ $# -gt 0 ]; then
+    body="{\"apps\": [$(printf '"%s", ' "$@" | sed 's/, $//')]}"
+  fi
+  log "upgrading apps with a new version via $RAPI/rapi/upgrade"
+  curl_q -X POST -H 'Content-Type: application/json' -d "$body" "$RAPI/rapi/upgrade" \
+    | { if command -v jq >/dev/null 2>&1; then
+          jq -r '"ok: \(.ok)", "upgraded: \((.upgraded // []) | join(" ") // "")",
+                 "still stale: \((.versions.stale // []) | join(" "))"'
+        else cat; fi; }
+}
+
+cmd_admin() {
+  echo "$EDGE/rapi/admin"
+  echo "  versions, deployed apps, containers, simulation parameters, event and command log"
 }
 
 cmd_deploy() {
@@ -304,6 +342,7 @@ case "$cmd" in
 esac
 case "$cmd" in
   status|up|down|restart|refresh|logs|test|apps|deploy|routes|edge) "cmd_$cmd" "$@" ;;
+  versions|upgrade|admin) "cmd_$cmd" "$@" ;;
   restart-agent) cmd_restart_agent ;;
   app) cmd_app "$@" ;;
   push-api) cmd_push_api "$@" ;;

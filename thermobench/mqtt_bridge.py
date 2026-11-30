@@ -5,12 +5,20 @@ Two topic layers are served at once:
 1. The generic simulator layer, always on:
      publish   {prefix}/{sim}/time                            sim time in seconds
      publish   {prefix}/{sim}/status                          online / offline (retained)
+     publish   {prefix}/{sim}/components/{component}/status   online / offline (retained)
      publish   {prefix}/{sim}/sensors/{component}/{sensor}     every sensor, each tick
      publish   {prefix}/{sim}/controls/{component}/{control}   every control, each tick
      subscribe {prefix}/{sim}/control/{component}/{control}/set   payload: JSON or raw
      subscribe {prefix}/{sim}/control/{component}/{control}/pulse payload: seconds, or ""
      subscribe {prefix}/{sim}/param/{component}/{param}/set        payload: JSON or raw
      subscribe {prefix}/{sim}/sim/{start|stop|restart|step}        payload ignored
+
+   Availability is published twice: once for the scenario (``{sim}/status``, with an
+   MQTT last-will so it goes ``offline`` when the simulator dies) and once per entry
+   (``{sim}/components/{component}/status``), so a single component can be retired by
+   a scenario switch without marking the whole plant unavailable. A discovery-driven
+   client lists both topics, which is what makes "this entity is gone" different from
+   "the simulator is gone".
 
    The control values are published so that a controller (Home Assistant, a pod,
    your own script) can mirror the plant state without polling the REST API. The
@@ -35,6 +43,11 @@ import threading
 log = logging.getLogger("thermobench.mqtt")
 
 
+def component_status_topic(prefix: str, sim: str, cid: str) -> str:
+    """Availability of one entry, on its own retained topic."""
+    return f"{prefix.strip('/')}/{sim}/components/{cid}/status"
+
+
 class MqttBridge:
     def __init__(self, engine, host: str, port: int = 1883, prefix: str = "thermobench",
                  username: str | None = None, password: str | None = None,
@@ -45,6 +58,7 @@ class MqttBridge:
         self.prefix = prefix.strip("/")
         self._mapped_topics: list[str] = []
         self._announced_sim: str | None = None
+        self._announced_components: set[str] = set()
         try:
             import paho.mqtt.client as mqtt
         except ImportError as e:
@@ -79,6 +93,10 @@ class MqttBridge:
     def _status_topic(self, sim: str) -> str:
         return f"{self.prefix}/{sim}/status"
 
+    def _component_status_topic(self, sim: str, cid: str) -> str:
+        """Availability of one entry: its own retained flag, not the scenario's."""
+        return component_status_topic(self.prefix, sim, cid)
+
     def _generic_topics(self) -> list:
         sim = self.engine.name
         return [f"{self.prefix}/{sim}/control/+/+/set",
@@ -98,6 +116,7 @@ class MqttBridge:
             for topic in self._mapped_topics:
                 self.client.unsubscribe(topic)
             self._subscribe_all()
+            self._announce(self.engine.name)
         except Exception as e:
             log.warning("MQTT resubscribe failed: %s", e)
 
@@ -110,12 +129,27 @@ class MqttBridge:
             log.info("MQTT mapped subscribe %s", topic)
 
     def _announce(self, sim: str) -> None:
-        """Publish the presence flag for the active scenario; retire the previous one."""
+        """Publish the presence flags for the active scenario and its entries.
+
+        The scenario flag is the one a last-will covers; the per-entry flags are what
+        makes a component that disappeared (scenario reloaded without it) unavailable
+        on its own, while the rest of the plant keeps reporting.
+        """
         previous = self._announced_sim
         if previous and previous != sim:
             self.client.publish(self._status_topic(previous), "offline", retain=True)
+            self._retire_components(previous, keep=set())
         self.client.publish(self._status_topic(sim), "online", retain=True)
+        current = set(self.engine.components)
+        for cid in sorted(current):
+            self.client.publish(self._component_status_topic(sim, cid), "online", retain=True)
+        self._retire_components(sim, keep=current)
         self._announced_sim = sim
+        self._announced_components = current
+
+    def _retire_components(self, sim: str, keep: set) -> None:
+        for cid in sorted(self._announced_components - set(keep)):
+            self.client.publish(self._component_status_topic(sim, cid), "offline", retain=True)
 
     # ---- publishing -----------------------------------------------------------
     def _on_tick(self, sim_time: float, flat: dict) -> None:
@@ -168,7 +202,8 @@ class MqttBridge:
             if rule is not None:
                 try:
                     self.engine.set_control(rule.component, rule.control,
-                                            mqtt_map.control_value(rule, payload))
+                                            mqtt_map.control_value(rule, payload),
+                                            source="mqtt")
                 except Exception as e:
                     log.warning("MQTT mapped control on %s failed: %s", msg.topic, e)
                 return
@@ -179,21 +214,21 @@ class MqttBridge:
                 op = parts[5] if len(parts) > 5 else "set"
                 if op == "pulse":
                     duration = value if isinstance(value, (int, float)) else 1.0
-                    self.engine.set_control(cid, name, True, float(duration))
+                    self.engine.set_control(cid, name, True, float(duration), source="mqtt")
                 else:
-                    self.engine.set_control(cid, name, value)
+                    self.engine.set_control(cid, name, value, source="mqtt")
             elif len(parts) >= 5 and parts[2] == "param":
-                self.engine.set_param(parts[3], parts[4], value)
+                self.engine.set_param(parts[3], parts[4], value, source="mqtt")
             elif len(parts) == 4 and parts[2] == "sim":
                 cmd = parts[3]
                 if cmd == "start":
-                    self.engine.start_live()
+                    self.engine.start_live(source="mqtt")
                 elif cmd == "stop":
-                    self.engine.stop_live()
+                    self.engine.stop_live(source="mqtt")
                 elif cmd == "restart":
-                    self.engine.restart()
+                    self.engine.restart(source="mqtt")
                 elif cmd == "step":
-                    self.engine.step(1)
+                    self.engine.step(1, source="mqtt")
                 else:
                     log.warning("unknown sim command %s", cmd)
         except Exception as e:

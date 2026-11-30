@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ThermoBench admin</title>
+<style>
+  :root {
+    --bg: #12161c; --panel: #1a2028; --panel2: #212a34; --line: #2c3742;
+    --text: #dbe4ee; --dim: #8b9bad; --accent: #4ea1f7; --ok: #45c07a;
+    --warn: #e0a33e; --bad: #e2604f;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 14px 20px; border-bottom: 1px solid var(--line);
+           display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; letter-spacing: .2px; }
+  header .meta { color: var(--dim); font-size: 12.5px; }
+  header .meta b { color: var(--text); font-weight: 600; }
+  main { padding: 16px 20px 40px; display: grid;
+         grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+            padding: 12px 14px 14px; min-width: 0; }
+  section.wide { grid-column: 1 / -1; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em;
+       color: var(--dim); margin: 0 0 10px; font-weight: 600;
+       display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line);
+           vertical-align: top; }
+  th { color: var(--dim); font-weight: 500; font-size: 11.5px;
+       text-transform: uppercase; letter-spacing: .05em; }
+  tr:last-child td { border-bottom: none; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+                font-size: 12.5px; }
+  .badge { display: inline-block; padding: 1px 7px; border-radius: 10px;
+           font-size: 11.5px; border: 1px solid transparent; white-space: nowrap; }
+  .ok { color: var(--ok); border-color: #2c6a48; background: #14291f; }
+  .warn { color: var(--warn); border-color: #6a5324; background: #2a2415; }
+  .bad { color: var(--bad); border-color: #6a3329; background: #2a1917; }
+  .dim { color: var(--dim); }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+          gap: 10px; }
+  .kpi { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px;
+         padding: 8px 10px; }
+  .kpi .label { color: var(--dim); font-size: 11px; text-transform: uppercase;
+                letter-spacing: .06em; }
+  .kpi .value { font-size: 19px; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .kpi .value small { font-size: 12px; color: var(--dim); }
+  button { background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+           border-radius: 6px; padding: 4px 10px; font: inherit; font-size: 12.5px;
+           cursor: pointer; }
+  button:hover { border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .links a { margin-right: 12px; font-size: 12.5px; }
+  .log { max-height: 260px; overflow: auto; font-size: 12.5px; }
+  .log div { padding: 2px 0; border-bottom: 1px solid #232c35; }
+  .log .t { color: var(--dim); font-family: ui-monospace, Menlo, monospace;
+            font-size: 11.5px; margin-right: 6px; }
+  .log .kind { color: var(--accent); font-size: 11.5px; margin-right: 6px; }
+  #toast { position: fixed; right: 16px; bottom: 16px; max-width: 380px;
+           background: var(--panel2); border: 1px solid var(--line); border-left: 3px solid var(--accent);
+           border-radius: 6px; padding: 10px 12px; font-size: 12.5px; display: none;
+           white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ThermoBench admin</h1>
+  <div class="meta" id="head-meta">loading…</div>
+  <div style="margin-left:auto" class="links">
+    <a href="/">dashboard</a>
+    <a href="/docs">simulator API</a>
+    <a href="/rapi/docs">runtime API</a>
+    <a href="/rapi/edge">routes</a>
+  </div>
+</header>
+
+<main>
+  <section class="wide">
+    <h2>Runtime
+      <span>
+        <button id="btn-refresh">Refresh</button>
+        <button id="btn-upgrade" title="POST /rapi/upgrade">Upgrade stale apps</button>
+      </span>
+    </h2>
+    <div class="kpis" id="kpis"></div>
+    <div class="dim mono" id="runtime-path" style="margin-top:10px"></div>
+  </section>
+
+  <section class="wide">
+    <h2>Apps</h2>
+    <table>
+      <thead>
+        <tr><th>app</th><th>kind</th><th>available</th><th>installed</th>
+            <th>state</th><th>version</th></tr>
+      </thead>
+      <tbody id="apps"><tr><td colspan="6" class="dim">loading…</td></tr></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Simulation</h2>
+    <div class="kpis" id="sim-kpis"></div>
+    <table style="margin-top:10px"><tbody id="sim-params"></tbody></table>
+  </section>
+
+  <section>
+    <h2>Containers</h2>
+    <table>
+      <thead><tr><th>service</th><th>state</th><th>status</th></tr></thead>
+      <tbody id="containers"><tr><td colspan="3" class="dim">loading…</td></tr></tbody>
+    </table>
+  </section>
+
+  <section class="wide">
+    <h2>Events <span class="dim" style="font-weight:400">newest last /api/history</span></h2>
+    <div class="log" id="events"></div>
+  </section>
+
+  <section class="wide">
+    <h2>Commands <span class="dim" style="font-weight:400">newest last /api/commands</span></h2>
+    <div class="log" id="commands"></div>
+  </section>
+</main>
+
+<div id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
+  ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const num = (v, digits = 1) =>
+  (typeof v === "number" && isFinite(v)) ? v.toFixed(digits) : (v ?? "–");
+const badge = (text, cls) => `<span class="badge ${cls}">${esc(text)}</span>`;
+
+async function getJSON(url) {
+  const r = await fetch(url, {cache: "no-store"});
+  if (!r.ok) throw new Error(`${url} -> HTTP ${r.status}`);
+  return r.json();
+}
+
+function toast(msg) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.style.display = "block";
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { el.style.display = "none"; }, 6000);
+}
+
+function fmtTime(entry) {
+  // both clocks: the wall clock is what you remember, sim_time is what the chart shows
+  const wall = entry.time ? entry.time.replace("T", " ").replace("Z", "") : "";
+  const sim = (entry.sim_time === null || entry.sim_time === undefined)
+    ? "–" : `${num(entry.sim_time, 0)}s`;
+  return `${wall} <span class="dim">sim ${sim}</span>`;
+}
+
+async function refreshVersions() {
+  const v = await getJSON("/rapi/versions");
+  const stale = v.stale || [];
+  const deployed = (v.apps || []).filter((a) => a.deployed).length;
+  $("head-meta").innerHTML =
+    `runtime <b>${esc(v.runtime.version)}</b> · mode <b>${esc(v.runtime.mode)}</b>` +
+    ` · branch <b>${esc(v.runtime.branch || "–")}</b>`;
+  $("kpis").innerHTML = [
+    ["runtime", `${esc(v.runtime.version)}`, "version of thermobench-runtime"],
+    ["apps deployed", `${deployed}`, `of ${(v.apps || []).length} known`],
+    ["stale", `${stale.length}`, stale.length ? stale.join(", ") : "everything current"],
+    ["simulation", "…", ""],
+  ].map(([label, value, hint], i) =>
+    `<div class="kpi" id="kpi-${i}"><div class="label">${label}</div>
+       <div class="value">${value}${hint ? ` <small>${esc(hint)}</small>` : ""}</div></div>`
+  ).join("");
+  $("apps").innerHTML = (v.apps || []).map((a) => {
+    let state = a.up_to_date === true ? badge("up to date", "ok")
+              : a.up_to_date === false ? badge("outdated", "warn")
+              : badge("not deployed", "dim");
+    if (a.deployed && a.state && a.state !== "running") state += " " + badge(a.state, "bad");
+    return `<tr>
+      <td class="mono">${esc(a.name)}</td>
+      <td class="dim">${esc(a.kind || "")}</td>
+      <td class="mono num">${esc(a.version || "–")}</td>
+      <td class="mono num">${esc(a.installed || "–")}</td>
+      <td class="dim">${esc(a.state || (a.deployed ? "–" : ""))}</td>
+      <td>${state}</td></tr>`;
+  }).join("") || `<tr><td colspan="6" class="dim">no apps</td></tr>`;
+  $("btn-upgrade").disabled = stale.length === 0;
+  $("btn-upgrade").title = stale.length
+    ? `POST /rapi/upgrade for: ${stale.join(" ")}` : "nothing to upgrade";
+}
+
+async function refreshStack() {
+  const s = await getJSON("/rapi/status");
+  const rows = ((s.stack || {}).containers || []).map((c) => `<tr>
+      <td class="mono">${esc(c.service || c.name)}</td>
+      <td>${c.state === "running" ? badge("running", "ok") : badge(c.state || "–", "warn")}</td>
+      <td class="dim">${esc(c.status || "")}</td></tr>`).join("");
+  $("containers").innerHTML = rows || `<tr><td colspan="3" class="dim">
+      ${esc((s.stack || {}).error || "nothing deployed")}</td></tr>`;
+  const sim = s.simulator || {};
+  $("kpi-3").innerHTML = `<div class="label">simulation</div><div class="value">` +
+    (sim.ok ? (sim.running ? badge("running", "ok") : badge("stopped", "warn"))
+            : badge("unreachable", "bad")) + `</div>`;
+  $("runtime-path").textContent =
+    `service folder ${s.tb_home || ""}${s.host_dir && s.host_dir !== s.tb_home ? " (host: " + s.host_dir + ")" : ""}`;
+  return sim;
+}
+
+async function refreshSim(sim) {
+  let status = {};
+  let scenario = {};
+  try { status = await getJSON("/api/status"); } catch (e) { status = {}; }
+  try { scenario = (await getJSON("/api/scenario")).scenario || {}; } catch (e) { scenario = {}; }
+  const time = scenario.time || {};
+  const comps = scenario.components || [];
+  const outside = comps.find((c) => c.type === "outside");
+  $("sim-kpis").innerHTML = [
+    ["scenario", esc(status.name || scenario.name || "–")],
+    ["runtime", status.running ? badge("running", "ok") : badge("stopped", "warn")],
+    ["sim time", `${num(status.sim_time, 0)}<small> s</small>`],
+    ["components", `${num(status.components, 0)}`],
+  ].map(([label, value]) =>
+    `<div class="kpi"><div class="label">${label}</div><div class="value">${value}</div></div>`
+  ).join("");
+  const rows = [
+    ["dt", `${num(status.dt ?? time.dt, 1)} s`, "integration step"],
+    ["tick_interval", `${num(status.tick_interval ?? time.tick_interval, 2)} s`, "wall clock per tick"],
+    ["max_dt", `${num(time.max_dt, 1)} s`, "sub-step limit"],
+    ["history", `${num(time.history, 0)} ticks`, "recorded series depth"],
+    ["connections", `${num(status.connections, 0)}`, "wires between components"],
+    ["weather.outdoor_temp", time && scenario.weather && scenario.weather.outdoor_temp !== undefined
+        ? `${num(scenario.weather.outdoor_temp, 1)} °C` : "–",
+     "per-scenario fallback"],
+    ["outside component", outside ? esc(outside.id) : "–",
+     outside ? "feeds every outdoor_temp input" : "no central outside temperature"],
+  ];
+  $("sim-params").innerHTML = rows.map(([k, v, note]) =>
+    `<tr><td class="mono dim">${esc(k)}</td><td class="mono num">${v}</td>
+         <td class="dim">${esc(note)}</td></tr>`).join("");
+}
+
+async function refreshLogs() {
+  try {
+    const h = await getJSON("/api/history?limit=40");
+    $("events").innerHTML = (h.events || []).slice().reverse().map((e) =>
+      `<div><span class="t">${fmtTime(e)}</span>
+        <span class="kind">${esc(e.kind)}</span>${esc(e.message)}
+        <span class="dim">· ${esc(e.source)}</span></div>`).join("")
+      || `<div class="dim">no events yet</div>`;
+  } catch (e) { $("events").innerHTML = `<div class="dim">${esc(e.message)}</div>`; }
+  try {
+    const c = await getJSON("/api/commands?limit=25");
+    $("commands").innerHTML = (c.commands || []).slice().reverse().map((e) =>
+      `<div><span class="t">${fmtTime(e)}</span>
+        <span class="kind">${esc(e.what)}</span>
+        <span class="mono">${esc(e.component)}.${esc(e.target)}</span> =
+        <b>${esc(e.value)}</b>${e.previous !== undefined && e.previous !== null
+          ? ` <span class="dim">(was ${esc(e.previous)})</span>` : ""}
+        ${e.ok ? "" : badge(e.error || "rejected", "bad")}
+        <span class="dim">· ${esc(e.source)}</span></div>`).join("")
+      || `<div class="dim">nothing written yet</div>`;
+  } catch (e) { $("commands").innerHTML = `<div class="dim">${esc(e.message)}</div>`; }
+}
+
+async function refresh() {
+  try {
+    await refreshVersions();
+    const sim = await refreshStack();
+    await refreshSim(sim);
+    await refreshLogs();
+  } catch (e) { toast(e.message); }
+}
+
+$("btn-refresh").onclick = () => refresh();
+$("btn-upgrade").onclick = async () => {
+  const btn = $("btn-upgrade");
+  btn.disabled = true;
+  btn.textContent = "upgrading…";
+  try {
+    const r = await fetch("/rapi/upgrade", {method: "POST",
+      headers: {"Content-Type": "application/json"}, body: "{}"});
+    const j = await r.json();
+    toast(j.ok ? `upgraded: ${(j.upgraded || []).join(", ") || "nothing"}`
+               : `upgrade failed: ${JSON.stringify(j).slice(0, 400)}`);
+  } catch (e) { toast(e.message); }
+  btn.textContent = "Upgrade stale apps";
+  await refresh();
+};
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-/* ThermoBench dashboard: polls /api/state + /api/history, renders component cards,
+/* ThermoBench dashboard: polls /api/state + /api/series, renders component cards,
    control widgets, param editors, and a temperature chart. */
 "use strict";
 
@@ -62,7 +62,7 @@ async function refresh() {
 
 async function refreshChart() {
   try {
-    drawChart(await api("/api/history"));
+    drawChart(await api("/api/series"));
   } catch (e) { /* chart is optional */ }
 }
 

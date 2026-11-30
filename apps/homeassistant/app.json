@@ -1,11 +1,17 @@
 {
   "name": "homeassistant",
   "description": "Home Assistant (latest release) plus the bridge that mirrors every simulated sensor and control into it over MQTT discovery.",
+  "version": "1.0.0",
   "kind": "service",
   "profile": "homeassistant",
   "compose": "apps/homeassistant/docker-compose.yml",
-  "services": ["homeassistant", "ha-bridge"],
+  "services": [
+    "homeassistant",
+    "ha-bridge"
+  ],
   "files": [],
-  "depends_on": ["mqtt"],
+  "depends_on": [
+    "mqtt"
+  ],
   "default": false
 }

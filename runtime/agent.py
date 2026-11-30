@@ -62,11 +62,25 @@ except ImportError:                     # run as a script: python3 runtime/agent
     from ha import HaManager
 
 DEFAULT_TB_HOME = Path(__file__).resolve().parents[1]
+
+
+def _read_admin_page() -> str | None:
+    """The admin dashboard is a static file next to this one (no build step)."""
+    try:
+        return (Path(__file__).resolve().parent / "admin.html").read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+ADMIN_HTML = _read_admin_page()
 # `edge` is the single door (apps/edge): one port, routed by Host header
 DEFAULT_APPS = ("simulator", "edge")
 # the app that publishes the only host port: it is deployed and kept running
 # unconditionally, so that a client can always reach this API
 EDGE_APP = "edge"
+# the runtime's own version: what the admin page and /rapi/versions report, and what
+# an app's recorded version is compared against
+AGENT_VERSION = "1.2.0"
 HEARTBEAT_TTL_S = 120.0
 
 
@@ -218,6 +232,39 @@ def agent_spec(tb_home, mode: str) -> dict:
             "/rapi/health": {"get": {"tags": ["stack"], "summary": "Agent info",
                                      "responses": {"200": o("mode, service folder, deployed and "
                                                             "available apps")}}},
+            "/rapi/versions": {"get": {
+                "tags": ["apps"],
+                "summary": "App versions: available, installed, what is stale",
+                "description": "Every app's `version` from its `app.json`, the version "
+                               "the running container was built from (recorded at deploy "
+                               "time in `state/apps.json`), whether the two agree, and the "
+                               "`stale` list that `POST /rapi/upgrade` works on. The "
+                               "runtime's own version is under `runtime`.",
+                "responses": {"200": o("runtime version, one entry per app, stale list")}}},
+            "/rapi/upgrade": {"post": {"tags": ["apps"],
+                                       "summary": "Deploy the apps whose version changed",
+                                       "description": "Rebuilds and restarts each app whose "
+                                                      "`app.json` version differs from the "
+                                                      "installed one (or only the apps "
+                                                      "named in the body). Offline mode "
+                                                      "refreshes the source and says that "
+                                                      "no container was started.",
+                                       "requestBody": {"required": False, "content": {
+                                           "application/json": {"schema": {
+                                               "type": "object",
+                                               "properties": {"apps": {
+                                                   "type": "array",
+                                                   "items": {"type": "string"}}}}}}},
+                                       "responses": {"200": o("upgraded, skipped, versions")}}},
+            "/rapi/admin": {"get": {
+                "tags": ["stack"],
+                "summary": "The admin dashboard (HTML)",
+                "description": "One self-contained page: runtime and app versions, deployed "
+                               "apps with their state, container list, the simulation's "
+                               "parameters, and the event and command logs. It polls the "
+                               "endpoints it shows, so it never shows a stale version.",
+                "responses": {"200": {"description": "HTML page",
+                                      "content": {"text/html": {"schema": {"type": "string"}}}}}}},
             "/rapi/edge": {"get": {
                 "tags": ["edge"],
                 "summary": "The single door: host-based routes",
@@ -565,10 +612,25 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
         except (OSError, ValueError, AttributeError):
             return []
 
-    def save_deployed(names: list) -> None:
+    def load_versions() -> dict:
+        try:
+            data = json.loads(STATE_PATH.read_text())
+        except (OSError, ValueError):
+            return {}
+        versions = data.get("versions") if isinstance(data, dict) else None
+        return {str(k): str(v) for k, v in (versions or {}).items()}
+
+    def save_deployed(names: list, versions: dict | None = None) -> None:
+        """Persist the deployed set, plus the app versions it was built from."""
         STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        STATE_PATH.write_text(json.dumps({"deployed": list(dict.fromkeys(names))},
-                                         indent=2, sort_keys=True))
+        data = json.loads(STATE_PATH.read_text()) if STATE_PATH.exists() else {}
+        if not isinstance(data, dict):
+            data = {}
+        merged = {**load_versions(), **(versions or {})}
+        data["deployed"] = list(dict.fromkeys(names))
+        if merged:
+            data["versions"] = merged
+        STATE_PATH.write_text(json.dumps(data, indent=2, sort_keys=True))
 
     def deployed_apps() -> list:
         return load_deployed()
@@ -889,6 +951,11 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
         r = dc("--profile", profile, "up", "-d", *app_services(name), timeout=900)
         result["up"] = {"ok": r.returncode == 0, "output": r.text}
         result["network"] = ensure_agent_network()
+        if r.returncode == 0:
+            # remember which version this container was built from: /rapi/versions
+            # compares it with the version in app.json and calls the difference stale
+            result["version"] = str(meta.get("version") or "")
+            save_deployed(deployed_apps(), {name: result["version"]})
         result["ok"] = bool(result.get("up", {}).get("ok")) and \
             bool(result.get("build", {"ok": True}).get("ok", True))
         return result
@@ -931,6 +998,8 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
         services = app_services(name)
         info = next((states[s] for s in services if s in states), {})
         return {"name": name, "kind": meta.get("kind"),
+                "version": str(meta.get("version") or ""),
+                "installed": load_versions().get(name) or None,
                 "description": meta.get("description", ""),
                 "deployed": name in deployed_apps(),
                 "profile": meta.get("profile", name),
@@ -941,6 +1010,39 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
                 "state": info.get("state", ""),
                 "status": info.get("status", "") or ("offline" if app.config["MODE"] != "docker"
                                                      else "stopped")}
+
+    def version_report() -> dict:
+        """Available version vs the one each app was last deployed with."""
+        states = container_states()
+        recorded = load_versions()
+        deployed = deployed_apps()
+        names = sorted(set(available_apps()) | set(deployed))
+        apps_out = []
+        for name in names:
+            meta = manifest(name) or {}
+            available = str(meta.get("version") or "")
+            installed = str(recorded.get(name) or "")
+            is_deployed = name in deployed
+            entry = {"name": name, "kind": meta.get("kind"), "version": available,
+                     "installed": installed or None, "deployed": is_deployed,
+                     "state": (container_states_entry(states, name) or {}).get("state", "")}
+            if is_deployed:
+                entry["up_to_date"] = bool(installed) and installed == available
+            else:
+                entry["up_to_date"] = None
+            apps_out.append(entry)
+        stale = [a["name"] for a in apps_out if a["up_to_date"] is False]
+        return {"ok": True, "runtime": {"version": AGENT_VERSION,
+                                        "mode": app.config["MODE"],
+                                        "branch": app.config["BRANCH"],
+                                        "repo": app.config["REPO"]},
+                "apps": apps_out, "stale": stale}
+
+    def container_states_entry(states: dict, name: str) -> dict:
+        for service in app_services(name):
+            if service in states:
+                return states[service]
+        return {}
 
     def external_apps(prune: bool = True) -> list:
         now = time.time()
@@ -1041,12 +1143,57 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
     @app.get("/rapi/health")
     def health():
         return jsonify({"ok": True, "agent": "thermobench-runtime",
+                        "version": AGENT_VERSION,
                         "mode": app.config["MODE"], "tb_home": str(TB_HOME),
                         "host_dir": host_project_dir(), "apps": deployed_apps(),
                         "default_apps": app.config["DEFAULT_APPS"],
                         "available": sorted(available_apps()),
                         "repo": app.config["REPO"], "branch": app.config["BRANCH"],
                         "time": time.time()})
+
+    @app.get("/rapi/versions")
+    def versions():
+        """Which version each app is, which one is installed, and what is stale."""
+        return jsonify(version_report())
+
+    @app.post("/rapi/upgrade")
+    def upgrade():
+        """Deploy the apps whose app.json version differs from the installed one.
+
+        Works in offline mode too: the source is refreshed and the answer says that
+        no container was started, exactly like `POST /rapi/apps/<name>/deploy`.
+        """
+        body = request.get_json(silent=True) or {}
+        wanted = body.get("apps") or version_report()["stale"]
+        if isinstance(wanted, str):
+            wanted = wanted.split()
+        wanted = [str(a) for a in wanted]
+        report = version_report()
+        known = {a["name"] for a in report["apps"]}
+        unknown = [a for a in wanted if a not in known]
+        results, skipped = [], []
+        for name in wanted:
+            if name in unknown:
+                skipped.append({"app": name, "reason": "unknown app"})
+                continue
+            # a build and a restart: the image has to be rebuilt for a new version
+            # to be what the container actually runs
+            results.append(deploy_app(name, build=True))
+        ok = all(bool(r.get("ok", True)) for r in results)
+        return jsonify({"ok": ok, "upgraded": [r.get("app") for r in results],
+                        "skipped": skipped, "results": results,
+                        "versions": version_report()})
+
+    @app.get("/rapi/admin")
+    def admin():
+        """The admin dashboard: versions, deployed apps, containers, the simulation."""
+        page = ADMIN_HTML
+        if page is None:
+            return err("admin.html is missing next to agent.py; push runtime/ again",
+                       500)
+        resp = app.response_class(page, mimetype="text/html")
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
 
     @app.get("/rapi/edge")
     def edge():

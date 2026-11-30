@@ -52,9 +52,17 @@ time:
   history: 7200
 
 weather:
-  outdoor_temp: -6.0
+  outdoor_temp: -6.0  # fallback for rooms when no outside component is present
 
 components:
+  # --- the weather ----------------------------------------------------------
+  # Central outdoor temperature: feeds every room envelope and the AC unit's COP.
+  - id: outside
+    type: outside
+    params: {base_temp: -6.0, amplitude: 4.0, period_h: 24.0, peak_h: 14.0,
+             min_temp: -25.0, max_temp: 40.0}
+    controls: {offset: 0.0}
+
   # --- heat source (relay owned by HeatpumpsN) ------------------------------
   - id: boiler1
     type: boiler

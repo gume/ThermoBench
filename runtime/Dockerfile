@@ -16,5 +16,6 @@ RUN pip install --no-cache-dir flask
 
 WORKDIR /srv/thermobench
 COPY runtime/agent.py /app/agent.py
+COPY runtime/admin.html /app/admin.html
 EXPOSE 8090
 CMD ["python3", "/app/agent.py"]

@@ -67,6 +67,25 @@ def api(path: str) -> dict:
         return json.load(r)
 
 
+def availability_for(sim: str, component: str | None = None) -> list[dict]:
+    """The availability topics an entity declares.
+
+    Always the scenario flag (is the simulator there at all?) and, when the entity
+    belongs to a component, that component's own flag: an entity whose component was
+    dropped by a scenario switch goes unavailable on its own, while the rest of the
+    plant keeps reporting. `availability_mode: all` in the discovery payload is what
+    combines them.
+    """
+    topics = [{"topic": f"{PREFIX}/{sim}/status",
+               "payload_available": "online",
+               "payload_not_available": "offline"}]
+    if component:
+        topics.append({"topic": f"{PREFIX}/{sim}/components/{component}/status",
+                       "payload_available": "online",
+                       "payload_not_available": "offline"})
+    return topics
+
+
 def field_meta(spec: dict, control: bool = False) -> dict:
     """MQTT entity payload fragment for a sensor or control spec."""
     unit = (spec.get("unit") or "").strip()
@@ -145,13 +164,20 @@ class Bridge:
             "configuration_url": SIM_URL,
         }
 
-    def common(self, sim: str, unique: str, name: str) -> dict:
+    def common(self, sim: str, unique: str, name: str, component: str | None = None) -> dict:
+        """Discovery fields every entity shares.
+
+        Availability is declared twice: the scenario flag (the simulator is alive at
+        all, kept current by an MQTT last-will) and the entry flag of the component
+        the entity belongs to. `all` means an entity is available only when both are
+        online, so a component that a scenario switch removed goes *unavailable* on
+        its own instead of showing its last value forever.
+        """
         return {
             "unique_id": f"thermobench_{slug(sim)}_{unique}",
             "name": name,
-            "availability_topic": f"{PREFIX}/{sim}/status",
-            "payload_available": "online",
-            "payload_not_available": "offline",
+            "availability": availability_for(sim, component),
+            "availability_mode": "all",
             "device": self.device(sim),
         }
 
@@ -170,14 +196,15 @@ class Bridge:
                     out[topic] = {
                         "component": "binary_sensor",
                         **self.common(sim, f"{cid}_{sname}",
-                                      f"{label(cid)} {label(sname)}"),
+                                      f"{label(cid)} {label(sname)}", component=cid),
                         "state_topic": f"{PREFIX}/{sim}/sensors/{cid}/{sname}",
                         "payload_on": "true", "payload_off": "false",
                     }
                     continue
                 cfg = {
                     "component": "sensor",
-                    **self.common(sim, f"{cid}_{sname}", f"{label(cid)} {label(sname)}"),
+                    **self.common(sim, f"{cid}_{sname}", f"{label(cid)} {label(sname)}",
+                                  component=cid),
                     "state_topic": f"{PREFIX}/{sim}/sensors/{cid}/{sname}",
                     **field_meta(spec),
                 }
@@ -190,7 +217,7 @@ class Bridge:
             for cname, spec in desc.get("controls", {}).items():
                 state = f"{PREFIX}/{sim}/controls/{cid}/{cname}"
                 base = {**self.common(sim, f"{cid}_{cname}",
-                                      f"{label(cid)} {label(cname)}")}
+                                      f"{label(cid)} {label(cname)}", component=cid)}
                 kind = spec.get("kind", "number")
                 if spec.get("momentary"):
                     cfg = {

@@ -14,9 +14,19 @@ time:
   history: 7200       # number of recorded points kept for the dashboard chart
 
 weather:
-  outdoor_temp: -2.0  # applied to rooms that do not set outdoor_temp themselves
+  outdoor_temp: -2.0  # fallback for rooms when no outside component is present
 
 components:
+  # --- the weather ----------------------------------------------------------
+  # One outdoor temperature for the whole plant: every room's envelope and the AC
+  # unit's COP read it. The engine wires it into each unconnected outdoor_temp input,
+  # so this component is all a scenario needs.
+  - id: outside
+    type: outside
+    params: {base_temp: -2.0, amplitude: 3.5, period_h: 24.0, peak_h: 15.0,
+             min_temp: -25.0, max_temp: 40.0}
+    controls: {offset: 0.0}
+
   - id: boiler1
     type: boiler
     params: {rated_power_kw: 24.0, tank_l: 12.0, hysteresis_c: 2.0, max_temp_c: 80.0,

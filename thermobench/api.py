@@ -27,6 +27,28 @@ def _falsey(value) -> bool:
     return str(value).lower() in ("0", "false", "no", "off")
 
 
+def _limit_arg(name: str = "limit", default: int = 200):
+    """`?limit=` as a positive int; None means "all of it"."""
+    raw = request.args.get(name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise EngineError(f"'{name}' must be an integer") from None
+    return None if value < 0 else value
+
+
+def _int_arg(name: str):
+    raw = request.args.get(name)
+    if raw in (None, ""):
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        raise EngineError(f"'{name}' must be an integer") from None
+
+
 def _slug(name: str) -> str:
     slug = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(name)).strip("_")
     return slug or "scenario"
@@ -45,12 +67,12 @@ def make_api(engine) -> Blueprint:
 
     @bp.post("/sim/start")
     def sim_start():
-        engine.start_live()
+        engine.start_live(source="rest")
         return jsonify({"ok": True, **engine.status()})
 
     @bp.post("/sim/stop")
     def sim_stop():
-        engine.stop_live()
+        engine.stop_live(source="rest")
         return jsonify({"ok": True, **engine.status()})
 
     @bp.post("/sim/restart")
@@ -59,7 +81,7 @@ def make_api(engine) -> Blueprint:
         body = request.get_json(silent=True) or {}
         if "run" in body:
             run = bool(body["run"])
-        engine.restart(run=run)
+        engine.restart(run=run, source="rest")
         return jsonify({"ok": True, **engine.status()})
 
     @bp.post("/sim/step")
@@ -70,7 +92,7 @@ def make_api(engine) -> Blueprint:
         try:
             steps = int(body.get("steps", 1))
             dt = body.get("dt")
-            t = engine.step(steps, float(dt) if dt is not None else None)
+            t = engine.step(steps, float(dt) if dt is not None else None, source="rest")
         except (EngineError, ValueError) as e:
             return err(e, 400)
         return jsonify({"ok": True, "sim_time": t})
@@ -109,7 +131,7 @@ def make_api(engine) -> Blueprint:
             saved = str(path.relative_to(SCENARIO_DIR.parent))
             source = saved
         try:
-            engine.switch_scenario(source, run=run)
+            engine.switch_scenario(source, run=run, origin="rest")
         except (ScenarioError, MqttMapError, ComponentError) as e:
             return err(e, 400)
 
@@ -224,7 +246,8 @@ def make_api(engine) -> Blueprint:
         duration = body.get("duration")
         try:
             val = engine.set_control(cid, name, body["value"],
-                                     float(duration) if duration is not None else None)
+                                     float(duration) if duration is not None else None,
+                                     source="rest")
         except (EngineError, ComponentError, ValueError) as e:
             return err(e, 400)
         return jsonify({"ok": True, "component": cid, "control": name, "value": val})
@@ -239,7 +262,7 @@ def make_api(engine) -> Blueprint:
                 continue
             for name, value in ctrls.items():
                 try:
-                    engine.set_control(cid, name, value)
+                    engine.set_control(cid, name, value, source="rest")
                     results[f"{cid}.{name}"] = engine.get_control(cid, name)
                 except (EngineError, ComponentError) as e:
                     errors[f"{cid}.{name}"] = str(e)
@@ -263,7 +286,7 @@ def make_api(engine) -> Blueprint:
             body = request.get_json(silent=True) or {}
             if "value" not in body:
                 return err(EngineError("request body must contain 'value'"), 400)
-            val = engine.set_param(cid, name, body["value"])
+            val = engine.set_param(cid, name, body["value"], source="rest")
             return jsonify({"ok": True, "component": cid, "param": name, "value": val})
         except (EngineError, ComponentError) as e:
             return err(e, 404 if isinstance(e, EngineError) else 400)
@@ -278,9 +301,41 @@ def make_api(engine) -> Blueprint:
     def state():
         return jsonify({"ok": True, **engine.snapshot()})
 
+    # ---- logs -----------------------------------------------------------------
+    # `/api/history` is the event log: timestamped things that happened (scenario
+    # loaded, simulation started, control written, command rejected). The recorded
+    # sensor values are a time series, and they live at `/api/series`.
     @bp.get("/history")
+    @bp.get("/events")
     def history():
-        return jsonify({"ok": True, **engine.history_series()})
+        try:
+            since = _int_arg("since")
+            limit = _limit_arg()
+        except EngineError as e:
+            return err(e, 400)
+        kind = request.args.get("kind") or None
+        if kind is not None and kind == "":
+            kind = None
+        out = engine.event_log(since=since, kind=kind, limit=limit)
+        return jsonify({"ok": True, "since": since, "kind": kind, **out})
+
+    @bp.get("/commands")
+    def commands():
+        """The command log: every control/parameter write, who sent it and the result."""
+        try:
+            since = _int_arg("since")
+            limit = _limit_arg()
+        except EngineError as e:
+            return err(e, 400)
+        component = request.args.get("component") or None
+        return jsonify({"ok": True, "since": since, "component": component,
+                        **engine.command_log(since=since, component=component, limit=limit)})
+
+    @bp.get("/series")
+    def series():
+        """The recorded sensor time series (the old `/api/history` payload)."""
+        data = engine.history_series()
+        return jsonify({"ok": True, "points": len(data.get("t") or []), **data})
 
     # ---- scenario diagram ------------------------------------------------------
     @bp.get("/diagram")

@@ -14,6 +14,7 @@ from runtime.agent import create_app
 @pytest.fixture
 def sandbox(tmp_path):
     for name, kind, deps in (("simulator", "core", []),
+                             ("edge", "service", []),
                              ("mqtt", "service", []),
                              ("heatpumpsn", "controller", ["mqtt"])):
         d = tmp_path / "apps" / name
@@ -40,7 +41,7 @@ def test_lists_the_apps_it_can_see(client):
     assert j["ok"] is True
     assert j["default"] == ["simulator"]
     apps = {a["name"]: a for a in j["apps"]}
-    assert set(apps) == {"simulator", "mqtt", "heatpumpsn"}
+    assert set(apps) == {"simulator", "edge", "mqtt", "heatpumpsn"}
     assert apps["simulator"]["kind"] == "core"
     assert apps["heatpumpsn"]["kind"] == "controller"
     assert apps["simulator"]["deployed"] is False       # nothing deployed yet

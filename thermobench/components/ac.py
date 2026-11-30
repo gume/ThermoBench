@@ -1,5 +1,10 @@
 """AC unit used for heating (reverse cycle). On/off + mode + setpoint with hysteresis;
-delivered heat ramps with a lag; electrical consumption = heat / COP."""
+delivered heat ramps with a lag; electrical consumption = heat / COP.
+
+The COP is a function of the outdoor temperature, not a constant: wire the shared
+``outside.temperature`` into ``outdoor_temp`` and the unit loses efficiency as it gets
+colder (the engine does that wiring by itself when the scenario has one ``outside``
+component). Left unwired, the unit keeps its rated COP — the old behaviour."""
 from __future__ import annotations
 
 from ..component import Component, FieldSpec, PortSpec, register
@@ -22,13 +27,27 @@ class ACUnit(Component):
     }
     params = {
         "rated_heat_kw": FieldSpec("number", 3.5, 0.0, 50.0, "kW"),
-        "cop": FieldSpec("number", 3.0, 0.5, 8.0, description="Coefficient of performance"),
+        "cop": FieldSpec("number", 3.0, 0.5, 8.0, description="Rated COP at cop_ref_temp"),
+        "cop_ref_temp": FieldSpec("number", 7.0, -30.0, 30.0, "°C",
+                                  description="Outdoor temperature at which cop applies"),
+        "cop_slope": FieldSpec("number", 0.025, 0.0, 0.2, "1/K",
+                               description="COP loss per K below cop_ref_temp"),
         "hysteresis_c": FieldSpec("number", 0.5, 0.0, 3.0, "K"),
         "lag_s": FieldSpec("number", 30.0, 0.0, 600.0, "s", description="Delivery ramp"),
     }
     input_ports = {
         "room_temp": PortSpec("input", "number", "°C", combine="last"),
+        "outdoor_temp": PortSpec("input", "number", "°C", combine="last",
+                                 description="Ambient temperature: derates the COP"),
     }
+
+    def effective_cop(self, outdoor_temp=None) -> float:
+        """Rated COP, corrected for the outdoor temperature when it is known."""
+        cop = self._params["cop"]
+        if outdoor_temp is None:
+            return cop
+        drop = self._params["cop_slope"] * (self._params["cop_ref_temp"] - outdoor_temp)
+        return max(1.0, cop - drop)
     output_ports = {
         "heat_kw": PortSpec("output", "number", "kW"),
     }
@@ -40,6 +59,7 @@ class ACUnit(Component):
 
     def step(self, dt: float, inputs: dict) -> None:
         room = inputs.get("room_temp")
+        outdoor = inputs.get("outdoor_temp")
         on = self._controls["on"]
         mode = str(self._controls["mode"]).lower()
         sp = self._controls["setpoint"]
@@ -58,7 +78,8 @@ class ACUnit(Component):
         lag = self._params["lag_s"]
         self._delivered += (target - self._delivered) * dt / (lag + dt)
         heat = self._delivered
-        elec = heat / self._params["cop"] if self._running else 0.0
+        cop = self.effective_cop(outdoor)
+        elec = heat / cop if self._running else 0.0
 
         self._sensors["running"] = self._running
         self._sensors["heat_kw"] = heat / 1000.0

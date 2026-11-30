@@ -65,8 +65,17 @@ def test_edge_app_is_part_of_the_default_deployment(manifest):
 
 
 def test_every_reported_host_is_routed_by_caddy(manifest, caddyfile):
-    """Drift guard: the agent's list and the Caddyfile must name the same hosts."""
+    """Drift guard: the agent's list and the Caddyfile must name the same hosts.
+
+    `@` is not a subdomain: it is the plain `localhost` site, the one that answers
+    without a hosts file.
+    """
+    plain = re.search(r"^http://localhost, http://127\.0\.0\.1 \{", caddyfile,
+                      re.MULTILINE)
+    assert plain, "no site block for plain localhost"
     for sub in manifest["hosts"]:
+        if sub == "@":
+            continue
         assert re.search(rf"^http://{re.escape(sub)}\.\{{\$TB_EDGE_DOMAIN", caddyfile,
                          re.MULTILINE), f"no site block for {sub}"
 
@@ -110,8 +119,11 @@ def test_one_published_port_and_configurable_upstreams(manifest, compose):
 
 def test_the_edge_is_the_only_container_publishing_a_port():
     """One published port is a property of the whole repo, not of this app."""
-    files = [ROOT / "docker-compose.yml", ROOT / "docker-compose.runtime.yml"]
-    files += sorted((ROOT / "apps").glob("*/docker-compose.yml"))
+    candidates = [ROOT / "docker-compose.yml", ROOT / "docker-compose.runtime.yml"]
+    candidates += sorted((ROOT / "apps").glob("*/docker-compose.yml"))
+    # the compose project itself lives in the service folder, not in the image
+    files = [f for f in candidates if f.is_file()]
+    assert (ROOT / "apps" / "edge" / "docker-compose.yml") in files
     publishing = [f.relative_to(ROOT).as_posix() for f in files
                   if re.search(r"^\s+ports:", f.read_text(), re.MULTILINE)]
     assert publishing == ["apps/edge/docker-compose.yml"]

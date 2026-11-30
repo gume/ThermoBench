@@ -1,12 +1,17 @@
 {
   "name": "heatpumpsn",
   "description": "HeatpumpsN controller emulation (ESP32 firmware over MQTT): burner, three pumps and the pulsed three-way mixer relay, driven by the simulated temperatures.",
+  "version": "1.0.0",
   "kind": "controller",
   "profile": "heatpumpsn",
   "compose": "apps/heatpumpsn/docker-compose.yml",
-  "services": ["heatpumpsn"],
+  "services": [
+    "heatpumpsn"
+  ],
   "files": [],
-  "depends_on": ["mqtt"],
+  "depends_on": [
+    "mqtt"
+  ],
   "default": false,
   "scenario": "scenarios/heatpumpsn_house.yaml",
   "source": "https://github.com/gume/HeatpumpsN",

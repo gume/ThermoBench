@@ -75,8 +75,19 @@ steps them and exposes every control, sensor and parameter over HTTP.
 * `GET /api/sensors` — one flat map of every sensor: `"component.sensor": value`.
 * `POST /api/components/{id}/controls/{name}` with `{"value": ...}` — write a control
   (`{"value": true, "duration": 5}` for momentary pulses).
-* `GET /api/state` — whole snapshot; `GET /api/history` — recorded time series;
-  `GET /api/diagram.svg` — schematic drawing of the scenario.
+* `GET /api/state` — whole snapshot; `GET /api/diagram.svg` — schematic drawing.
+
+## What happened, and what did I send?
+
+* `GET /api/history` (alias `GET /api/events`) — the event log, newest last: scenario
+  loaded or switched, live mode started/stopped, an explicit step, every control and
+  parameter write, and every rejected command. Each entry carries both clocks —
+  `sim_time` and `wall`/`time` — plus `seq`, which is what `?since=` takes.
+* `GET /api/commands` — the command log: one entry per attempted write with
+  `component`, `target`, `value`, `previous`, `ok`, `source` (`rest`, `mqtt`) and
+  `duration_s` for a momentary control.
+* `GET /api/series` — the recorded sensor values (`t` plus one array per key), one
+  point per tick, `time.history` ticks deep. This used to be `/api/history`.
 
 ## MQTT (optional)
 
@@ -279,7 +290,8 @@ def build_spec(server_url: str = "/") -> dict:
             _tag("scenario", "Read, upload and validate scenarios"),
             _tag("simulation", "Start, stop, step and restart the clock"),
             _tag("components", "Inspect components; read sensors; write controls and params"),
-            _tag("views", "Aggregated state, history and the schematic diagram"),
+            _tag("views", "Aggregated state, the recorded series and the schematic diagram"),
+            _tag("logs", "Event log (what happened) and command log (what was written)"),
         ],
         "externalDocs": {"description": "Project documentation",
                          "url": "https://github.com/gume/ThermoBench#readme"},
@@ -599,10 +611,57 @@ def build_spec(server_url: str = "/") -> dict:
             },
             "/api/history": {
                 "get": {
+                    "tags": ["views", "logs"],
+                    "summary": "Event log (what happened, with both clocks)",
+                    "description": "Timestamped events, oldest first: scenario loaded or "
+                                   "switched, live mode started/stopped, explicit steps, "
+                                   "every control and parameter write, rejected commands, "
+                                   "the outdoor temperature wiring. Each entry has `seq`, "
+                                   "`wall`, `time` (ISO-8601), `sim_time`, `kind`, "
+                                   "`source` and `message`; `?since=<seq>` makes polling "
+                                   "incremental. `/api/events` is an alias.",
+                    "parameters": [
+                        {"name": "since", "in": "query", "schema": {"type": "integer"},
+                         "description": "only entries with a larger seq"},
+                        {"name": "kind", "in": "query", "schema": {"type": "string"},
+                         "description": "sim, scenario, control.set, control.rejected, ..."},
+                        {"name": "limit", "in": "query", "schema": {"type": "integer"},
+                         "description": "newest N entries (default 200, -1 = all)"},
+                    ],
+                    "responses": {"200": _json("events", _s("Events"))},
+                }
+            },
+            "/api/events": {
+                "get": {"tags": ["logs"], "summary": "Alias of /api/history",
+                        "responses": {"200": _json("events", _s("Events"))}},
+            },
+            "/api/commands": {
+                "get": {
+                    "tags": ["logs"],
+                    "summary": "Command log: every control/parameter write",
+                    "description": "One entry per attempted write, whether it was accepted "
+                                   "or not: `component`, `target`, `what` (control|param), "
+                                   "`value`, `previous`, `ok`, `error`, `source` (rest|mqtt), "
+                                   "`duration_s` for momentary controls, plus `seq`, `wall`, "
+                                   "`time` and `sim_time`.",
+                    "parameters": [
+                        {"name": "since", "in": "query", "schema": {"type": "integer"},
+                         "description": "only entries with a larger seq"},
+                        {"name": "component", "in": "query", "schema": {"type": "string"},
+                         "description": "only writes to this component"},
+                        {"name": "limit", "in": "query", "schema": {"type": "integer"},
+                         "description": "newest N entries (default 200, -1 = all)"},
+                    ],
+                    "responses": {"200": _json("commands", _s("Commands"))},
+                }
+            },
+            "/api/series": {
+                "get": {
                     "tags": ["views"],
-                    "summary": "Recorded history",
+                    "summary": "Recorded time series of sensor values",
                     "description": "`t` plus one array per `component.sensor` key, "
-                                   "`time.history` ticks deep.",
+                                   "`time.history` ticks deep. This payload used to be "
+                                   "served at /api/history.",
                     "responses": {"200": _json("history", _s("History"))},
                 }
             },
@@ -795,10 +854,63 @@ def build_spec(server_url: str = "/") -> dict:
                     "type": "object",
                     "properties": {
                         "ok": {"type": "boolean"},
+                        "points": {"type": "integer"},
                         "t": {"type": "array", "items": {"type": "number"}},
                         "series": {"type": "object",
                                    "additionalProperties": {"type": "array",
                                                             "items": {"type": "number"}}},
+                    },
+                },
+                "Events": {
+                    "type": "object",
+                    "properties": {
+                        "ok": {"type": "boolean"},
+                        "count": {"type": "integer"},
+                        "seq": {"type": "integer"},
+                        "events": {"type": "array", "items": _s("Event")},
+                    },
+                },
+                "Event": {
+                    "type": "object",
+                    "properties": {
+                        "seq": {"type": "integer",
+                                "description": "monotonic; what `?since=` takes"},
+                        "wall": {"type": "number", "description": "unix time"},
+                        "time": {"type": "string", "format": "date-time"},
+                        "sim_time": {"type": "number",
+                                     "description": "seconds of simulated time"},
+                        "kind": {"type": "string"},
+                        "source": {"type": "string",
+                                   "description": "rest | mqtt | engine | scenario"},
+                        "message": {"type": "string"},
+                        "detail": {"type": "object"},
+                    },
+                },
+                "Commands": {
+                    "type": "object",
+                    "properties": {
+                        "ok": {"type": "boolean"},
+                        "count": {"type": "integer"},
+                        "seq": {"type": "integer"},
+                        "commands": {"type": "array", "items": _s("CommandEntry")},
+                    },
+                },
+                "CommandEntry": {
+                    "type": "object",
+                    "properties": {
+                        "seq": {"type": "integer"},
+                        "wall": {"type": "number"},
+                        "time": {"type": "string", "format": "date-time"},
+                        "sim_time": {"type": "number"},
+                        "what": {"type": "string", "description": "control | param"},
+                        "component": {"type": "string"},
+                        "target": {"type": "string"},
+                        "value": {},
+                        "previous": {},
+                        "ok": {"type": "boolean"},
+                        "error": {"type": "string"},
+                        "source": {"type": "string"},
+                        "duration_s": {"type": "number"},
                     },
                 },
             }

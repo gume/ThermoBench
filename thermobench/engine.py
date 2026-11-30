@@ -7,6 +7,7 @@ from collections import deque
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .component import Component, create_component
+from .events import EventLog
 from .scenario import load_scenario
 
 
@@ -33,6 +34,9 @@ class SimulationEngine:
         self._lock = threading.RLock()
         self._listeners: List[Callable[[float, Dict[str, Any]], None]] = []
         self._reload_listeners: List[Callable[["SimulationEngine"], None]] = []
+        # the log outlives a scenario reload: switching scenario is exactly one of
+        # the things you want to see in it afterwards
+        self.events = EventLog()
         self._load()
         if autostart:
             self.start_live()
@@ -62,6 +66,18 @@ class SimulationEngine:
             dc, dp = conn["to"].split(".")
             self._wiring[dc][dp].append((sc, sp))
 
+        # One outside, not one number per component: a scenario with a single
+        # `outside` component feeds every `outdoor_temp` input that was not wired
+        # by hand. A scenario without one keeps the per-scenario `weather:` value.
+        auto_wired: List[str] = []
+        outside = [cid for cid, comp in self.components.items()
+                   if comp.type_name == "outside"]
+        if len(outside) == 1:
+            for cid, comp in self.components.items():
+                if "outdoor_temp" in comp.input_ports and not self._wiring[cid]["outdoor_temp"]:
+                    self._wiring[cid]["outdoor_temp"].append((outside[0], "temperature"))
+                    auto_wired.append(f"{outside[0]}.temperature -> {cid}.outdoor_temp")
+
         t = scenario.get("time", {})
         self.dt = float(t.get("dt", 1.0))
         self.tick_interval = float(t.get("tick_interval", 1.0))
@@ -77,6 +93,12 @@ class SimulationEngine:
         from .mqtt_map import MqttMap
         self.mqtt_map = MqttMap(scenario.get("mqtt"), self.components)
         self._record()
+        self.events.record("scenario", f"scenario '{self.name}' loaded", sim_time=0.0,
+                           source="engine",
+                           detail={"components": len(self.components),
+                                   "connections": len(self.scenario["connections"]),
+                                   "auto_wired": auto_wired,
+                                   "source": str(self.source)[:120]})
 
     def _get(self, comp_id: str) -> Component:
         comp = self.components.get(comp_id)
@@ -87,24 +109,48 @@ class SimulationEngine:
 
     # ---- controls / params ----------------------------------------------------
     def set_control(self, comp_id: str, name: str, value: Any,
-                    duration: Optional[float] = None) -> Any:
+                    duration: Optional[float] = None, source: str = "rest") -> Any:
+        """Write one control; the attempt is recorded either way (see `events`)."""
         with self._lock:
-            comp = self._get(comp_id)
-            comp.set_control(name, value)
+            previous = None
+            try:
+                comp = self._get(comp_id)
+                previous = comp.control_values().get(name)
+                comp.set_control(name, value)
+            except Exception as e:
+                self.events.command(comp_id, name, value, previous=previous, ok=False,
+                                    error=e, source=source, sim_time=self.sim_time,
+                                    duration=duration)
+                raise
             if duration is not None:
                 release = comp.controls[name].default
                 self._pending.append((self.sim_time + float(duration), comp_id, name, release))
-            return comp.get_control(name)
+            val = comp.get_control(name)
+            self.events.command(comp_id, name, val, previous=previous, source=source,
+                                sim_time=self.sim_time, duration=duration)
+            return val
 
     def get_control(self, comp_id: str, name: str) -> Any:
         with self._lock:
             return self._get(comp_id).get_control(name)
 
-    def set_param(self, comp_id: str, name: str, value: Any) -> Any:
+    def set_param(self, comp_id: str, name: str, value: Any,
+                  source: str = "rest") -> Any:
         with self._lock:
-            comp = self._get(comp_id)
-            comp.set_param(name, value)
-            return comp.get_param(name)
+            previous = None
+            try:
+                comp = self._get(comp_id)
+                previous = comp.param_values().get(name)
+                comp.set_param(name, value)
+            except Exception as e:
+                self.events.command(comp_id, name, value, what="param", previous=previous,
+                                    ok=False, error=e, source=source,
+                                    sim_time=self.sim_time)
+                raise
+            val = comp.get_param(name)
+            self.events.command(comp_id, name, val, what="param", previous=previous,
+                                source=source, sim_time=self.sim_time)
+            return val
 
     def get_param(self, comp_id: str, name: str) -> Any:
         with self._lock:
@@ -136,8 +182,13 @@ class SimulationEngine:
             comp.step(dt, inputs[cid])
         self.sim_time += dt
 
-    def step(self, steps: int = 1, dt: Optional[float] = None) -> float:
-        """Advance `steps` steps of `dt` sim-seconds each (sub-stepped for stability)."""
+    def step(self, steps: int = 1, dt: Optional[float] = None,
+             source: Optional[str] = None) -> float:
+        """Advance `steps` steps of `dt` sim-seconds each (sub-stepped for stability).
+
+        `source` is only for the event log: the live loop leaves it empty (it would
+        write one line per tick), an explicit request says where it came from.
+        """
         dt = self.dt if dt is None else float(dt)
         if steps < 1:
             raise EngineError("steps must be >= 1")
@@ -150,6 +201,10 @@ class SimulationEngine:
                 for _ in range(sub):
                     self._tick(h)
                 self._record()
+            if source:
+                self.events.record("sim", f"stepped {int(steps)} x {dt:g}s", source=source,
+                                   sim_time=self.sim_time,
+                                   detail={"steps": int(steps), "dt": dt})
             return self.sim_time
 
     def _record(self) -> None:
@@ -170,9 +225,11 @@ class SimulationEngine:
         return out
 
     # ---- live mode ----------------------------------------------------------------
-    def start_live(self) -> None:
+    def start_live(self, source: str = "rest") -> None:
         with self._lock:
             self._start_live_locked()
+            self.events.record("sim", "live mode started", source=source,
+                               sim_time=self.sim_time)
 
     def _start_live_locked(self) -> None:
         if self.running:
@@ -184,9 +241,11 @@ class SimulationEngine:
                                             name="thermobench-live", daemon=True)
             self._thread.start()
 
-    def stop_live(self) -> None:
+    def stop_live(self, source: str = "rest") -> None:
         with self._lock:
             self._stop_live_locked()
+            self.events.record("sim", "live mode stopped", source=source,
+                               sim_time=self.sim_time)
 
     def _stop_live_locked(self) -> None:
         self.running = False
@@ -200,7 +259,7 @@ class SimulationEngine:
             self.step(1, self.dt)
             self._stop_event.wait(self.tick_interval)
 
-    def restart(self, run: Optional[bool] = None) -> None:
+    def restart(self, run: Optional[bool] = None, source: str = "rest") -> None:
         """Stop, reload the scenario from its source, reset all state.
 
         `run`: True -> start live mode after reload, False -> stay stopped,
@@ -213,8 +272,12 @@ class SimulationEngine:
             self._notify_reload()
             if (was if run is None else bool(run)):
                 self._start_live_locked()
+            self.events.record("sim", "simulation restarted", source=source,
+                               sim_time=self.sim_time,
+                               detail={"running": self.running})
 
-    def switch_scenario(self, source: Any, run: Optional[bool] = None) -> None:
+    def switch_scenario(self, source: Any, run: Optional[bool] = None,
+                        origin: str = "rest") -> None:
         """Replace the running scenario with another one (path, YAML text or dict).
 
         Reload listeners (MQTT mapping, dashboards) are notified before live mode
@@ -228,6 +291,9 @@ class SimulationEngine:
             self._notify_reload()
             if (was if run is None else bool(run)):
                 self._start_live_locked()
+            self.events.record("scenario", f"switched to '{self.name}'", source=origin,
+                               sim_time=self.sim_time,
+                               detail={"running": self.running})
 
     def _notify_reload(self) -> None:
         for cb in self._reload_listeners:
@@ -277,6 +343,16 @@ class SimulationEngine:
                     if k != "t":
                         series.setdefault(k, []).append(v)
             return {"t": t, "series": series}
+
+    def event_log(self, since=None, kind=None, limit=None) -> dict:
+        events = self.events.events(since=since, kind=kind, limit=limit)
+        return {"events": events, "count": len(events),
+                "seq": self.events.latest_seq()}
+
+    def command_log(self, since=None, component=None, limit=None) -> dict:
+        commands = self.events.commands(since=since, component=component, limit=limit)
+        return {"commands": commands, "count": len(commands),
+                "seq": self.events.latest_seq()}
 
     def describe_components(self) -> dict:
         return {cid: comp.describe_class() for cid, comp in self.components.items()}
