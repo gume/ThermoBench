@@ -175,7 +175,7 @@ bin/tbctl ratest                 # POST /rapi/test  -> pytest in the simulator c
 # with args: bin/tbctl ratest "-q -x tests/test_engine.py"
 ```
 
-Expected tail of the output: `97 passed`.
+Expected tail of the output: `115 passed`.
 
 ## 8. Explore the self-documenting API
 
