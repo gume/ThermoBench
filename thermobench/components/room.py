@@ -1,10 +1,10 @@
-"""Room: air temperature sensor. Heat inputs from connected heating units are summed;
-the room loses heat to ambient through its envelope (UA).
+"""Room: air temperature sensor and thermal mass. Heat inputs from connected heating
+units are summed; the room loses heat to ambient through its envelope (UA).
 
-The room is passive: it has no thermostat and never switches heating itself. It only
-integrates the heat its emitters deliver and reports the air temperature, which is what
-a controller reads to decide. ``setpoint`` is kept as an inert comfort reference for
-dashboards and controllers; writing it never changes the simulation.
+The room is passive and has no controls at all: no thermostat, nothing to switch. It only
+integrates the heat its emitters deliver and reports the air temperature, which is what a
+controller reads to decide. The only in-room thermostat in the starter kit is the AC unit,
+which has its own on/mode/setpoint controls.
 """
 from __future__ import annotations
 
@@ -17,13 +17,7 @@ class Room(Component):
 
     AIR_J_PER_M3_K = 1.2 * 1005.0  # volumetric heat capacity of air ~1206 J/(m3*K)
 
-    controls = {
-        "setpoint": FieldSpec("number", 21.0, 5.0, 30.0, "°C",
-                              description="Comfort reference only: the room has no "
-                                          "thermostat and never switches heating. "
-                                          "Heating follows the controllers and the AC "
-                                          "unit's own setpoint."),
-    }
+    controls = {}          # a room has no thermostat and nothing to switch
     sensors = {
         "temperature": FieldSpec("number", 18.0, unit="°C", description="Air temperature"),
         "heat_in_kw": FieldSpec("number", 0.0, unit="kW", description="Heat received"),

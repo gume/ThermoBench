@@ -2,9 +2,9 @@
 # Living circuit: pump1 + mixer1 -> radiator + floor heating (+ AC as an extra
 # air-side heat source). Bedroom circuit: pump2 + mixer2 -> radiator.
 #
-# Rooms are passive (no thermostats): they integrate the heat their emitters deliver and
-# report a temperature. The `setpoint` values on the rooms below are comfort references
-# only and never switch anything; the AC unit has its own setpoint that does control it.
+# Rooms are passive and have no controls at all: no thermostat, nothing to switch. They
+# integrate the heat their emitters deliver and report a temperature. The only in-room
+# thermostat is the AC unit, which has its own on/mode/setpoint controls.
 name: demo_house
 
 time:
@@ -51,7 +51,6 @@ components:
     type: room
     params: {volume_m3: 65.0, ua_w_per_k: 28.0, internal_capacity_kj_per_k: 200.0,
              solar_gain_kw: 0.0, initial_temp: 18.5}
-    controls: {setpoint: 21.0}
 
   # --- bedroom circuit ------------------------------------------------------
   - id: pump2
@@ -71,7 +70,6 @@ components:
     type: room
     params: {volume_m3: 40.0, ua_w_per_k: 20.0, internal_capacity_kj_per_k: 120.0,
              initial_temp: 17.0}
-    controls: {setpoint: 20.0}
 
 connections:
   # pumps drive their circuit and the boiler (boiler flow input sums the pumps)

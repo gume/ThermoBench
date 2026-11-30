@@ -17,10 +17,10 @@
 # open/close motor of the mixer. It reads the three temperatures physically mounted on
 # the plant: boiler flow (before the mixer), mixed floor flow and floor return.
 #
-# Rooms are passive: they have no thermostats and never switch heating. Their `setpoint`
-# values below are comfort references only. The heat demand comes from the controller
-# (its HA keep-alive stub in this demo), and the floor temperature it chases is its own
-# `floor_setpoint` (35 °C), not a room setpoint.
+# Rooms are passive and have no controls at all: no thermostat, nothing to switch. They
+# integrate the heat their emitters deliver and report a temperature. The heat demand comes
+# from the controller (its HA keep-alive stub in this demo), and the floor temperature it
+# chases is its own `floor_setpoint` (35 °C) — not a room setpoint.
 #
 # MQTT contract (identical to the ESP32 firmware, base topic heatpumpsn/controller):
 #   controller -> plant   state/heater_physical       ON/OFF
@@ -68,7 +68,6 @@ components:
     type: room
     params: {volume_m3: 65.0, ua_w_per_k: 60.0, internal_capacity_kj_per_k: 200.0,
              initial_temp: 18.0}
-    controls: {setpoint: 21.0}
 
   - id: rad_kitchen
     type: radiator
@@ -78,7 +77,6 @@ components:
     type: room
     params: {volume_m3: 42.0, ua_w_per_k: 40.0, internal_capacity_kj_per_k: 140.0,
              initial_temp: 17.5}
-    controls: {setpoint: 21.0}
 
   - id: rad_hall
     type: radiator
@@ -88,7 +86,6 @@ components:
     type: room
     params: {volume_m3: 30.0, ua_w_per_k: 32.0, internal_capacity_kj_per_k: 80.0,
              initial_temp: 16.5}
-    controls: {setpoint: 19.0}
 
   # --- circuit rad2: one pump, two radiators --------------------------------
   - id: pump2
@@ -104,7 +101,6 @@ components:
     type: room
     params: {volume_m3: 38.0, ua_w_per_k: 34.0, internal_capacity_kj_per_k: 120.0,
              initial_temp: 17.5}
-    controls: {setpoint: 20.0}
 
   - id: rad_office
     type: radiator
@@ -114,7 +110,6 @@ components:
     type: room
     params: {volume_m3: 26.0, ua_w_per_k: 26.0, internal_capacity_kj_per_k: 70.0,
              initial_temp: 16.0}
-    controls: {setpoint: 20.0}
 
   # --- circuit floor (mixer before the pump) --------------------------------
   - id: mixer1
@@ -138,7 +133,6 @@ components:
     type: room
     params: {volume_m3: 22.0, ua_w_per_k: 18.0, internal_capacity_kj_per_k: 60.0,
              initial_temp: 19.0}
-    controls: {setpoint: 22.0}
 
 connections:
   # hydraulic flow: pumps move the water, the boiler sees the sum (once per pump)

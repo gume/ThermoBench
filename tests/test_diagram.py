@@ -61,7 +61,9 @@ def test_live_values_are_included(diagram):
     assert "supply_temp" in boiler["values"]
     living = next(n for n in diagram["nodes"] if n["role"] == "room" and n["id"] == "living")
     assert "temperature" in living["values"]
-    assert "setpoint" in living["controls"]
+    assert living["controls"] == {}                     # a room has no thermostat
+    ac = next(n for n in diagram["nodes"] if n["role"] == "ac")
+    assert "setpoint" in ac["controls"]                  # the AC carries its own
 
 
 def test_pipes_cover_supply_and_return(diagram):

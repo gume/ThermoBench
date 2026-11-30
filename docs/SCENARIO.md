@@ -63,14 +63,16 @@ Three groups of fields, all visible in the API:
 | `radiator` | — | `heat_kw`, `return_temp`, `mean_temp` | `supply_temp`, `flow`, `room_temp` / `return_temp`, `heat_kw` |
 | `floor` | — | `heat_kw`, `slab_temp`, `return_temp` | `supply_temp`, `flow`, `room_temp` / `return_temp`, `heat_kw` |
 | `ac` | `on`, `mode`, `setpoint` | `heat_kw`, `elec_kw`, `running`, `energy_kwh` | `room_temp` / `heat_kw` |
-| `room` | `setpoint` (inert comfort reference) | `temperature`, `heat_in_kw`, `loss_kw` | `heat_kw` (sum), `outdoor_temp` / `temperature` |
+| `room` | — (no thermostat, no controls) | `temperature`, `heat_in_kw`, `loss_kw` | `heat_kw` (sum), `outdoor_temp` / `temperature` |
 
-**Rooms are passive.** A room has no thermostat and no heating logic: it sums the heat its
-emitters deliver, loses heat through its envelope and publishes `temperature`. What
-decides whether heating runs is a controller (a pod, see [CONTROLLERS.md](CONTROLLERS.md))
-or, inside a room, the AC unit's own `setpoint`. The room's `setpoint` control exists only
-as a comfort reference for dashboards and controllers — writing it never changes the
-simulation (locked by `tests/test_room_passive.py`).
+**Rooms are passive.** A room has no controls at all — no thermostat, nothing to switch: it
+sums the heat its emitters deliver, loses heat through its envelope and publishes
+`temperature`. What decides whether heating runs is a controller (a pod, see
+[CONTROLLERS.md](CONTROLLERS.md)) or, inside a room, the AC unit, which is the only
+component with a room thermostat (`on`, `mode`, `setpoint`, `hysteresis_c`).
+
+Scenarios that set `controls: {setpoint: …}` on a room are rejected — the room never had a
+thermostat, so the loader refuses rather than silently ignoring it.
 
 Key parameters (full list and ranges: `GET /api/component-types`):
 

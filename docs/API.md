@@ -65,7 +65,7 @@ curl -s -X POST "$API/scenario?run=1" -H 'Content-Type: text/yaml' \
   "sim_time": 0.0,
   "saved": null,
   "components": ["boiler1", "pump1", "rad1", "room1"],
-  "controls": {"boiler1": ["on", "setpoint"], "pump1": ["on"], "rad1": [], "room1": ["setpoint"]},
+  "controls": {"boiler1": ["on", "setpoint"], "pump1": ["on"], "rad1": [], "room1": []},
   "sensors": {"boiler1": ["burner_on", "energy_kwh", ...], "room1": ["temperature", ...]},
   "mqtt_mapped_topics": [],
   "next": {"components": "/api/components", "state": "/api/state", ...}
