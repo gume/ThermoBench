@@ -20,6 +20,7 @@ class FakeHa:
         self.steps = list(steps)
         self.calls = []
         self.tokens = {"access-token", "llat"}
+        self.mcp_entry = None
         self.version = "2025.1.0"
 
     def __call__(self, method, url, body=None, headers=None, timeout=30):
@@ -59,18 +60,49 @@ class FakeHa:
         if method == "POST" and path == "/api/auth/long_lived_access_token":
             if token not in self.tokens:
                 return 401, {"message": "unauthorized"}
-            return 200, "llat"
+            name = (body or {}).get("name", "")
+            new = "llat" if name.startswith("ThermoBench runtime") else f"token-for-{name}"
+            self.tokens.add(new)
+            return 200, new
         if method == "GET" and path == "/api/config":
             if token not in self.tokens:
                 return 401, {"message": "unauthorized"}
             return 200, {"version": self.version, "location_name": "Home"}
         if method == "POST" and path == "/api/config/config_entries/flow":
-            return 200, {"flow_id": "mqtt-1", "type": "form", "step_id": "broker"}
+            handler = (body or {}).get("handler")
+            flow_id = "mcp-1" if handler == "mcp_server" else "mqtt-1"
+            step = "user" if handler == "mcp_server" else "broker"
+            return 200, {"flow_id": flow_id, "type": "form", "step_id": step}
         if method == "POST" and path == "/api/config/config_entries/flow/mqtt-1":
             return 200, {"type": "create_entry", "title": "MQTT",
                          "result": {"entry_id": "abc"}}
+        if method == "POST" and path == "/api/config/config_entries/flow/mcp-1":
+            self.mcp_entry = {"domain": "mcp_server", "entry_id": "mcp-entry",
+                              "state": "loaded", "title": "All LLM APIs"}
+            return 200, {"type": "create_entry", "title": "All LLM APIs",
+                         "result": {"entry_id": "mcp-entry"}}
+        if method == "GET" and path.startswith("/api/config/config_entries/entry"):
+            entries = [self.mcp_entry] if self.mcp_entry else []
+            if "domain=" in path and "mcp_server" not in path:
+                entries = []
+            return 200, entries
+        if method == "POST" and path == "/api/mcp":
+            if token not in self.tokens:
+                return 401, {"message": "unauthorized"}
+            if body.get("method") == "initialize":
+                return 200, {"jsonrpc": "2.0", "id": body.get("id"),
+                             "result": {"capabilities": {}, "protocolVersion": "2025-06-18",
+                                        "serverInfo": {"name": "home-assistant",
+                                                       "version": ""}}}
+            if body.get("method") == "tools/list":
+                return 200, {"jsonrpc": "2.0", "id": body.get("id"),
+                             "result": {"tools": [{"name": "GetLiveContext"},
+                                                  {"name": "HassTurnOn"},
+                                                  {"name": "HassTurnOff"}]}}
+            return 400, {"message": "unknown method"}
         if method == "POST" and path == "/api/services/automation/reload":
             return 200, []
+        return 404, {"message": f"no route {path}"}
         return 404, {"message": f"no route {path}"}
 
 
@@ -236,3 +268,61 @@ def test_onboard_reports_a_failed_websocket_token(tmp_path, fake):
     with pytest.raises(HaError) as exc:
         m.onboard()
     assert "long-lived token" in str(exc.value)
+
+
+def test_mcp_script_installs_integration_and_mints_a_token(manager, fake):
+    manager.adopt_token("llat")
+    out = manager.run_script("mcp", {})
+    assert out["integration"]["created"] is True
+    assert out["integration"]["entry_id"] == "mcp-entry"
+    # a dedicated token, not the runtime's own
+    assert out["token"] == "token-for-ThermoBench MCP"
+    assert out["headers"]["Authorization"] == "Bearer token-for-ThermoBench MCP"
+    assert out["url"] == "http://localhost:8124/api/mcp"
+    assert out["sse"]["url"] == "http://localhost:8124/mcp_server/sse"
+    # the handshake really ran
+    assert out["check"]["ok"] is True
+    assert out["check"]["tools"] == 3
+    assert out["check"]["server"] == "home-assistant"
+    assert out["check"]["protocol"] == "2025-06-18"
+
+
+def test_mcp_script_is_idempotent(manager, fake):
+    manager.adopt_token("llat")
+    manager.run_script("mcp", {})
+    flows_before = [c for c in fake.calls if c[1] == "/api/config/config_entries/flow"]
+    tokens_before = [c for c in fake.calls
+                     if c[1] == "/api/auth/long_lived_access_token"]
+    out = manager.run_script("mcp", {})
+    assert out["integration"]["created"] is False
+    assert len([c for c in fake.calls
+                if c[1] == "/api/config/config_entries/flow"]) == len(flows_before)
+    assert len([c for c in fake.calls
+                if c[1] == "/api/auth/long_lived_access_token"]) == len(tokens_before)
+    # the stored token was reused
+    assert out["token"] == "token-for-ThermoBench MCP"
+
+
+def test_mcp_script_accepts_a_public_url(manager):
+    manager.adopt_token("llat")
+    out = manager.run_script("mcp", {"url": "http://192.168.1.9:8124/api/mcp"})
+    assert out["url"] == "http://192.168.1.9:8124/api/mcp"
+    assert manager.status()["mcp"]["url"] == "http://192.168.1.9:8124/api/mcp"
+
+
+def test_mcp_status_hides_the_token_on_request(manager):
+    manager.adopt_token("llat")
+    manager.run_script("mcp", {"check": False})
+    shown = manager.mcp_status()
+    assert shown["installed"] is True
+    assert shown["token_set"] is True
+    assert shown["token"] == "token-for-ThermoBench MCP"
+    hidden = manager.mcp_status(reveal=False)
+    assert "token" not in hidden and "headers" not in hidden
+
+
+def test_mcp_check_rejects_a_bad_token(manager, fake):
+    manager.adopt_token("llat")
+    with pytest.raises(HaError) as exc:
+        manager.mcp_check("not-a-token")
+    assert "initialize" in str(exc.value)

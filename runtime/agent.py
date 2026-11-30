@@ -27,7 +27,8 @@ and inspect the running environment through a tunnel (localhost:xxxx):
   POST /rapi/ha/onboard                 create the owner user + long-lived token
   POST /rapi/ha/token                   adopt an existing long-lived token
   GET  /rapi/ha/scripts                 the integration scripts
-  POST /rapi/ha/scripts/<name>          run one (mqtt, bridge, heatpumpsn, onboard)
+  POST /rapi/ha/scripts/<name>          run one (mqtt, bridge, heatpumpsn, mcp, onboard)
+  GET  /rapi/ha/mcp                     MCP endpoint + token for clients
   GET  /rapi/openapi.json | /rapi/docs  this API, machine-readable / Swagger UI
 
 Safety: every file path is resolved and confined to TB_HOME (the service
@@ -302,6 +303,16 @@ def agent_spec(tb_home, mode: str) -> dict:
                 "tags": ["homeassistant"],
                 "summary": "Integration scripts",
                 "responses": {"200": o("name + description per script")}}},
+            "/rapi/ha/mcp": {"get": {
+                "tags": ["homeassistant"],
+                "summary": "MCP connection info for clients",
+                "description": "Home Assistant's Model Context Protocol server: whether "
+                               "the integration is installed, the streamable-HTTP endpoint "
+                               "(`/api/mcp`), the SSE fallback, the protocol version and "
+                               "the token to send as `Authorization: Bearer`. `?reveal=0` "
+                               "omits the token. Install it with POST /rapi/ha/scripts/mcp.",
+                "parameters": [q("reveal", "0 = hide the token (default 1)")],
+                "responses": {"200": o("endpoint, transport, token, entry state")}}},
             "/rapi/ha/scripts/{name}": {"post": {
                 "tags": ["homeassistant"],
                 "summary": "Run an integration script",
@@ -851,6 +862,15 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
     @app.get("/rapi/ha/scripts")
     def ha_scripts():
         return jsonify({"ok": True, "scripts": HA.scripts()})
+
+    @app.get("/rapi/ha/mcp")
+    def ha_mcp():
+        """Everything an MCP client needs: endpoint, transport, token."""
+        reveal = _truthy(request.args.get("reveal", "1"))
+        try:
+            return jsonify({"ok": True, **HA.mcp_status(reveal=reveal)})
+        except Exception as e:
+            return err(e, 500)
 
     @app.post("/rapi/ha/scripts/<name>")
     def ha_script(name):

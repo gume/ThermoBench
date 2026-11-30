@@ -246,7 +246,8 @@ folder (path traversal is rejected with 403).
 | `POST /rapi/ha/start` | start the module containers (HA, the bridge, the broker) |
 | `POST /rapi/ha/onboard` | create the HA owner user + a long-lived token, store it in `state/homeassistant.json` |
 | `POST /rapi/ha/token` | adopt a token you created in the HA UI |
-| `GET /rapi/ha/scripts` `·` `POST /rapi/ha/scripts/<name>` | integration scripts: `mqtt`, `bridge`, `heatpumpsn`, `onboard` |
+| `GET /rapi/ha/scripts` `·` `POST /rapi/ha/scripts/<name>` | integration scripts: `mqtt`, `bridge`, `heatpumpsn`, `mcp`, `onboard` |
+| `GET /rapi/ha/mcp` | MCP endpoint for agents: transport, URL and token (`?reveal=0` hides it) |
 | `GET /rapi/openapi.json` `·` `GET /rapi/docs` | this API as OpenAPI 3.0 / Swagger UI |
 
 Dev-side shortcuts (through the tunnel): `bin/tbctl rapi <path>`,
@@ -326,7 +327,9 @@ then restart (`POST /rapi/restart` or `bin/tbctl restart`).
   (default 8124; 8123 is often already taken by a host-level HA), config in
   `volumes/homeassistant/`, plus a bridge that mirrors every simulated sensor and
   control into HA over MQTT discovery. Onboarding, tokens and the integration scripts
-  (MQTT, the HeatpumpsN blueprint, the bridge) are driven through `POST /rapi/ha/...` —
+  (MQTT, the HeatpumpsN blueprint, the bridge) are driven through `POST /rapi/ha/...`,
+  and the `mcp` script turns the instance into a **Model Context Protocol** server with
+  a generated token, so an agent can read and drive the plant —
   see [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md).
 - **screenshot** — headless chromium service; powers `GET /rapi/screenshot` and
   `bin/tbctl shot`.

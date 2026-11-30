@@ -87,12 +87,14 @@ body as parameters. Same through the CLI: `bin/tbctl ha run <name> ['{"json":...
 | `mqtt` | adds the MQTT integration (discovery is always on in current HA) | `broker` (`mosquitto`), `port` (1883), `username`, `password`, `protocol` (3.1.1), `set_ca_cert` (`off`) |
 | `bridge` | republishes all simulator entities right now | – |
 | `heatpumpsn` | installs the HeatpumpsN blueprint from its git repo and publishes the controller entities | `entities` (true), `base_topic` (`heatpumpsn/controller`), `url` |
+| `mcp` | adds Home Assistant's Model Context Protocol server, mints a token for MCP clients and verifies the handshake | `url`, `token_name`, `check` (true) |
 | `onboard` | same as `POST /rapi/ha/onboard` | `username`, `password`, `name`, `language`, `lifespan` |
 
 ```bash
 bin/tbctl ha run mqtt '{"broker":"mosquitto","port":1883}'
 bin/tbctl ha run bridge
 bin/tbctl ha run heatpumpsn
+bin/tbctl ha run mcp
 ```
 
 `heatpumpsn` fetches
@@ -155,6 +157,71 @@ curl -X POST localhost:8091/rapi/exec -H 'Content-Type: application/json' \
 curl localhost:8081/api/components/boiler1/controls      # -> {"on": false, "setpoint": 60}
 ```
 
+## MCP (Model Context Protocol)
+
+Home Assistant ships an MCP server integration, which turns the whole instance — the
+simulated plant included — into tools an agent can call. The module installs it and
+hands out a token, so an MCP client needs no manual setup:
+
+```bash
+bin/tbctl ha run mcp
+# {"integration": {"created": true, "state": "loaded", "title": "All LLM APIs"},
+#  "transport": "streamable-http",
+#  "url": "http://localhost:8124/api/mcp",
+#  "token": "eyJ...", "headers": {"Authorization": "Bearer eyJ..."},
+#  "check": {"ok": true, "server": "home-assistant", "protocol": "2025-06-18",
+#            "tools": 21, "sample_tools": ["homeassistant__GetLiveContext", ...]}}
+```
+
+What it does:
+
+1. adds the `mcp_server` integration (idempotent: it detects an existing entry);
+2. mints a long-lived token named **ThermoBench MCP**, separate from the runtime's own,
+   and keeps it in `state/homeassistant.json` (`mcp_token`) — re-running reuses it,
+   because Home Assistant allows one refresh token per client name;
+3. speaks MCP once (`initialize`, then `tools/list`) and reports the server name,
+   protocol version and tool count, so a failure shows up here and not in your client.
+
+| transport | endpoint | notes |
+|---|---|---|
+| streamable HTTP | `http://localhost:8124/api/mcp` | stateless, one POST per JSON-RPC message — use this |
+| SSE (legacy) | `http://localhost:8124/mcp_server/sse` | only if your client needs SSE |
+
+Both need `Authorization: Bearer <token>`. The integration is created with
+`require_admin: true`, so the token must belong to an admin — the onboarded owner is.
+
+Client configuration (Claude Desktop, Vibe, any MCP client):
+
+```json
+{
+  "mcpServers": {
+    "home-assistant": {
+      "type": "http",
+      "url": "http://localhost:8124/api/mcp",
+      "headers": {"Authorization": "Bearer <token from bin/tbctl ha mcp>"}
+    }
+  }
+}
+```
+
+`GET /rapi/ha/mcp` returns the same information programmatically (`?reveal=0` hides the
+token), so a script can read the endpoint and token instead of copying them:
+
+```bash
+curl -s localhost:8091/rapi/ha/mcp | jq '{url, token, transport}'
+```
+
+Verified against the running stack: `tools/list` returns 21 tools
+(`homeassistant__GetLiveContext`, `intent__HassTurnOn`, `intent__HassTurnOff`, …) and a
+`tools/call` of `homeassistant__GetLiveContext` answers with the simulated entities —
+`ThermoBench heatpumpsn_house bathroom temperature 13.3 °C`, `HeatpumpsN Controller
+Boiler temperature 59.4 °C`. So an agent can read and drive the plant through Home
+Assistant, exactly like a person would in the UI.
+
+Options on the integration (Settings → Devices & services → Model Context Protocol):
+expose all LLM APIs or only Assist, require admin, read-only. The defaults the module
+writes are "all LLM APIs", admin required, not read-only.
+
 ## Endpoints
 
 | endpoint | body | returns |
@@ -165,6 +232,7 @@ curl localhost:8081/api/components/boiler1/controls      # -> {"on": false, "set
 | `POST /rapi/ha/token` | `token` | stored token + version |
 | `GET /rapi/ha/scripts` | – | name + description per script |
 | `POST /rapi/ha/scripts/<name>` | script parameters | script result |
+| `GET /rapi/ha/mcp` | – | MCP endpoint, transport, SSE fallback, token (`?reveal=0` hides it), integration state |
 
 Also in the OpenAPI document: <http://localhost:8091/rapi/docs> (tag *homeassistant*).
 

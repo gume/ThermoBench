@@ -39,7 +39,7 @@
 #   controllers | pods           list controller pods (local + registered remote)
 #   ctl <name> up|down           start/stop one controller container
 #   ha [action]                  Home Assistant module: status|start|onboard|
-#                                token <t>|scripts|run <name> [json]
+#                                token <t>|scripts|mcp|run <name> [json]
 #   docs                         URLs of the API documentation (Swagger UI)
 #
 # Ports: defaults are TB_PORT=8081 and TB_RUNTIME_PORT=8091 (8080/8090 are often
@@ -378,11 +378,12 @@ cmd_ha() {
               curl -sS -X POST "$base/token" -H 'Content-Type: application/json' \
                 -d "{\"token\":\"$1\"}" ;;
     scripts)  curl -sS "$base/scripts" ;;
+    mcp)      curl -sS "$base/mcp" ;;
     run)      local name="${1:-}"; shift || true
-              [ -n "$name" ] || die "usage: tbctl ha run <mqtt|bridge|heatpumpsn|onboard> [json]"
+              [ -n "$name" ] || die "usage: tbctl ha run <mqtt|bridge|heatpumpsn|mcp|onboard> [json]"
               curl -sS -X POST "$base/scripts/$name" -H 'Content-Type: application/json' \
                 -d "${1:-{\}}" ;;
-    *) die "usage: tbctl ha [status|start|onboard|token <t>|scripts|run <name>]" ;;
+    *) die "usage: tbctl ha [status|start|onboard|token <t>|scripts|mcp|run <name>]" ;;
   esac
   echo
 }

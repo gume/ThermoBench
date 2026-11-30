@@ -147,7 +147,7 @@ def test_ha_status_venv_mode(client, sandbox):
 def test_ha_scripts_listing(client):
     j = client.get("/rapi/ha/scripts").get_json()
     names = [s["name"] for s in j["scripts"]]
-    assert names == ["mqtt", "bridge", "heatpumpsn", "onboard"]
+    assert names == ["mqtt", "bridge", "heatpumpsn", "mcp", "onboard"]
     assert all(s["description"] for s in j["scripts"])
 
 
@@ -161,3 +161,17 @@ def test_ha_start_without_module_is_a_400(client):
     r = client.post("/rapi/ha/start")
     assert r.status_code == 400
     assert r.get_json()["ok"] is False
+
+
+def test_ha_mcp_status_venv_mode(client):
+    j = client.get("/rapi/ha/mcp").get_json()
+    assert j["ok"] is True
+    assert j["installed"] is False          # nothing installed in this sandbox
+    assert j["transport"] == "streamable-http"
+    assert j["url"] == "http://localhost:8124/api/mcp"
+    assert j["token_set"] is False
+
+
+def test_ha_mcp_status_can_hide_the_token(client):
+    j = client.get("/rapi/ha/mcp?reveal=0").get_json()
+    assert "token" not in j and "headers" not in j

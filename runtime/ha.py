@@ -36,6 +36,18 @@ DEFAULT_PASSWORD = "thermobench"
 DEFAULT_LANGUAGE = "en"
 DEFAULT_TOKEN_NAME = "ThermoBench runtime"
 
+# The MCP server integration (mcp_server) exposes Home Assistant over the Model
+# Context Protocol: `POST /api/mcp` speaks streamable HTTP, `/mcp_server/sse` the older
+# SSE transport. Both need an admin token, which is why the module mints one.
+MCP_TOKEN_NAME = "ThermoBench MCP"
+MCP_PATH = "/api/mcp"
+MCP_PROTOCOL = "2025-06-18"
+MCP_INITIALIZE = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                  "params": {"protocolVersion": MCP_PROTOCOL, "capabilities": {},
+                             "clientInfo": {"name": "thermobench-runtime",
+                                            "version": "1.0"}}}
+MCP_TOOLS_LIST = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
+
 HEATPUMPSN_REPO = "https://github.com/gume/HeatpumpsN"
 HEATPUMPSN_BLUEPRINT_URL = (
     "https://raw.githubusercontent.com/gume/HeatpumpsN/main/"
@@ -52,8 +64,10 @@ ThermoBench Home Assistant module
   POST /rapi/ha/token              adopt an existing long-lived token
   GET  /rapi/ha/scripts            the integration scripts
   POST /rapi/ha/scripts/<name>     run one (see GET /rapi/ha/scripts)
+  GET  /rapi/ha/mcp                MCP endpoint + token for clients
 
-Steps usually run in this order: start -> onboard -> scripts/mqtt -> scripts/bridge.
+Steps usually run in this order: start -> onboard -> scripts/mqtt -> scripts/bridge
+-> scripts/mcp (Home Assistant's Model Context Protocol server).
 """
 
 # Home Assistant creates long-lived tokens only over its websocket API
@@ -184,7 +198,8 @@ class HaManager:
     # ---- plumbing ------------------------------------------------------------
     def _call(self, method: str, path: str, body=None, auth: bool = True,
               token: str | None = None, form: bool = False) -> tuple[int, dict]:
-        headers = {}
+        # the MCP endpoint insists on an Accept header, the rest ignores it
+        headers = {"Accept": "application/json"}
         if form:
             headers["Content-Type"] = FORM_TYPE
         bearer = token if token is not None else self.token
@@ -255,13 +270,7 @@ class HaManager:
         if not access_token:
             raise HaError("could not obtain an access token from Home Assistant")
         finished = self._finish_wizard(access_token)
-        # Home Assistant refuses a second refresh token with the same client name, so
-        # an instance we already have a working token for keeps it
-        if self.token and self._version(self.token):
-            data = self.token
-            self._log(f"reusing the stored token for {self.url}")
-        else:
-            data = self.create_long_lived_token(access_token, int(lifespan))
+        data = self.ensure_token(DEFAULT_TOKEN_NAME, "token", access_token)
         version = self._version(access_token)
         self._save(url=self.url, port=self.port, username=username, password=password,
                    token=data, created_at=time.time(), version=version,
@@ -292,6 +301,25 @@ class HaManager:
             else:
                 self._log(f"onboarding step {step} returned {st}: {detail}")
         return done
+
+    def ensure_token(self, client_name: str, state_key: str,
+                     access_token: str | None = None, lifespan: int = 3650) -> str:
+        """A long-lived token of our own, reused while it keeps working.
+
+        Home Assistant keeps one refresh token per client name and refuses a second
+        one, so the token is only minted when there is no working one yet.
+        """
+        stored = self._state.get(state_key, "")
+        if stored and self._version(stored):
+            return stored
+        bearer = access_token or self.token
+        if not bearer:
+            raise HaError("no Home Assistant token yet; run POST /rapi/ha/onboard or "
+                          "POST /rapi/ha/token first")
+        token = self.create_long_lived_token(bearer, int(lifespan), client_name)
+        self._save(**{state_key: token})
+        self._log(f"created a token for {client_name}")
+        return token
 
     def create_long_lived_token(self, access_token: str, lifespan: int = 3650,
                                 client_name: str = DEFAULT_TOKEN_NAME) -> str:
@@ -324,7 +352,7 @@ class HaManager:
         # no docker access (venv mode): the old REST route, if this HA still has it
         status, data = self._call("POST", "/api/auth/long_lived_access_token", {
             "client_id": self.client_id(), "lifespan": int(lifespan),
-            "name": "ThermoBench runtime",
+            "name": client_name,
         }, token=access_token)
         if status not in (200, 201) or not isinstance(data, str):
             raise HaError(
@@ -383,6 +411,97 @@ class HaManager:
             return str(data.get("version", ""))
         return ""
 
+    # ---- Model Context Protocol ----------------------------------------------
+    def mcp_entry(self) -> dict | None:
+        """The `mcp_server` config entry, if the integration is installed."""
+        status, data = self._call("GET",
+                                  "/api/config/config_entries/entry?domain=mcp_server")
+        if status != 200 or not isinstance(data, list):
+            return None
+        for entry in data:
+            if entry.get("domain") == "mcp_server":
+                return entry
+        return None
+
+    def ensure_mcp(self) -> dict:
+        """Add Home Assistant's MCP server integration (idempotent)."""
+        entry = self.mcp_entry()
+        if entry is not None:
+            return {"created": False, "entry_id": entry.get("entry_id"),
+                    "state": entry.get("state"), "title": entry.get("title")}
+        status, flow = self._call("POST", "/api/config/config_entries/flow",
+                                  {"handler": "mcp_server"})
+        if status not in (200, 201) or not isinstance(flow, dict):
+            raise HaError(f"cannot start the mcp_server config flow ({status}): {flow}")
+        if flow.get("type") == "create_entry":
+            return {"created": True, "entry_id": (flow.get("result") or {}).get("entry_id")}
+        status, result = self._call(
+            "POST", f"/api/config/config_entries/flow/{flow.get('flow_id')}", {})
+        if status not in (200, 201) or not isinstance(result, dict):
+            raise HaError(f"mcp_server config flow failed ({status}): {result}")
+        if result.get("type") != "create_entry":
+            raise HaError(f"mcp_server config flow did not complete: "
+                          f"{result.get('errors') or result}")
+        self._log("MCP server integration added")
+        return {"created": True,
+                "entry_id": (result.get("result") or {}).get("entry_id"),
+                "title": result.get("title")}
+
+    def mcp_url(self, public: bool = True) -> str:
+        """Where a client reaches the MCP server.
+
+        `public` gives the address a client uses (the tunnel), otherwise the in-stack
+        one the runtime itself talks to.
+        """
+        if public:
+            return (self._state.get("mcp_public_url")
+                    or f"http://localhost:{self.port}{MCP_PATH}")
+        return self.url + MCP_PATH
+
+    def mcp_check(self, token: str | None = None) -> dict:
+        """Speak MCP to the server: initialize, then list its tools."""
+        token = token or self._state.get("mcp_token") or self.token
+        if not token:
+            raise HaError("no token for the MCP server yet; run the 'mcp' script")
+        status, init = self._call("POST", MCP_PATH, MCP_INITIALIZE, token=token)
+        if status != 200 or not isinstance(init, dict) or "result" not in init:
+            raise HaError(f"MCP initialize failed ({status}): {init}")
+        result = init["result"] or {}
+        status, listing = self._call("POST", MCP_PATH, MCP_TOOLS_LIST, token=token)
+        tools = []
+        if status == 200 and isinstance(listing, dict):
+            tools = [t.get("name") for t in
+                     ((listing.get("result") or {}).get("tools") or []) if t.get("name")]
+        return {"ok": status == 200,
+                "server": (result.get("serverInfo") or {}).get("name"),
+                "protocol": result.get("protocolVersion"),
+                "tools": len(tools), "sample_tools": tools[:6]}
+
+    def mcp_status(self, reveal: bool = True) -> dict:
+        """Connection info for an MCP client, plus whether the integration is loaded."""
+        entry = None
+        if self.token and self.reachable():
+            try:
+                entry = self.mcp_entry()
+            except HaError:
+                entry = None
+        token = self._state.get("mcp_token", "")
+        out = {
+            "installed": entry is not None,
+            "entry": ({k: entry.get(k) for k in ("entry_id", "state", "title")}
+                      if entry else None),
+            "transport": "streamable-http",
+            "protocol": MCP_PROTOCOL,
+            "url": self.mcp_url(public=True),
+            "stack_url": self.mcp_url(public=False),
+            "sse_url": self.mcp_url(public=True).replace(MCP_PATH, "/mcp_server/sse"),
+            "token_set": bool(token),
+        }
+        if reveal and token:
+            out["token"] = token
+            out["headers"] = {"Authorization": f"Bearer {token}"}
+        return out
+
     # ---- status --------------------------------------------------------------
     def status(self, reveal: bool = False) -> dict:
         steps: list[str] | None = None
@@ -408,6 +527,8 @@ class HaManager:
             "token_set": bool(self.token),
             "version": version or self._state.get("version", ""),
             "error": error,
+            "mcp": {"url": self.mcp_url(public=True),
+                    "token_set": bool(self._state.get("mcp_token"))},
             "scripts": [s["name"] for s in self.scripts()],
         }
         if reveal and self.token:
@@ -437,6 +558,10 @@ class HaManager:
                 f"Install the HeatpumpsN Home Assistant files from {HEATPUMPSN_REPO} "
                 "(blueprint for the heating keep-alive) and publish entities for the "
                 "controller topics (params: entities=false to skip, base_topic)."},
+            {"name": "mcp", "description":
+                "Add the Model Context Protocol server integration, mint a token for "
+                "MCP clients and verify the connection (params: url, token_name, "
+                "check=false to skip the handshake)."},
             {"name": "onboard", "description":
                 "Create the owner user and a long-lived token (same as POST /rapi/ha/"
                 "onboard; params: username, password, name, language, lifespan)."},
@@ -448,6 +573,7 @@ class HaManager:
             "mqtt": self.script_mqtt,
             "bridge": self.script_bridge,
             "heatpumpsn": self.script_heatpumpsn,
+            "mcp": self.script_mcp,
             "onboard": self.script_onboard,
         }
         handler = handlers.get(name)
@@ -464,6 +590,22 @@ class HaManager:
                             name=params.get("name"),
                             language=params.get("language") or DEFAULT_LANGUAGE,
                             lifespan=int(params.get("lifespan") or 3650))
+
+    def script_mcp(self, params: dict) -> dict:
+        """Add the MCP server, mint a token for clients and verify the handshake."""
+        if params.get("url"):
+            self._save(mcp_public_url=params["url"])
+        entry = self.ensure_mcp()
+        token = self.ensure_token(params.get("token_name") or MCP_TOKEN_NAME, "mcp_token")
+        out = {"integration": entry, "transport": "streamable-http",
+               "url": self.mcp_url(public=True), "stack_url": self.mcp_url(False),
+               "token": token, "headers": {"Authorization": f"Bearer {token}"},
+               "sse": {"url": self.mcp_url(public=True).replace(MCP_PATH, "/mcp_server/sse"),
+                       "note": "older transport; only if your client needs SSE"}}
+        if params.get("check", True):
+            out["check"] = self.mcp_check(token)
+        self._log(f"MCP server ready at {out['url']}")
+        return out
 
     def script_mqtt(self, params: dict) -> dict:
         broker = params.get("broker") or "mosquitto"

@@ -269,6 +269,17 @@ then Settings → Automations → Blueprints → *HeatpumpsN heating keep-alive*
 automation per heating switch (interval 120 s). From now on Home Assistant is what keeps
 the demand alive, so set `HPN_HA_STUB=0` for the pod and restart it.
 
+Last, turn the instance into an **MCP server** so an agent can read and drive the plant:
+
+```bash
+bin/tbctl ha run mcp
+# -> {"url": "http://localhost:8124/api/mcp", "transport": "streamable-http",
+#     "token": "eyJ...", "check": {"ok": true, "tools": 21, ...}}
+```
+
+Add that URL and token to your MCP client (header `Authorization: Bearer <token>`), or
+fetch them again any time with `bin/tbctl ha mcp`.
+
 Details, the token model and every script: [HOME_ASSISTANT.md](HOME_ASSISTANT.md).
 
 ## 11. Stop / clean up
