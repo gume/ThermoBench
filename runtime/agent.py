@@ -28,6 +28,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -81,7 +82,7 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
             raise ValueError(f"path escapes the service folder: {rel!r}")
         return p
 
-    def compose_args() -> list:
+    def compose_args(project_dir: str) -> list:
         files = ["-f", str(TB_HOME / "docker-compose.yml")]
         profiles = []
         for m in app.config["TB_MODULES"]:
@@ -90,38 +91,60 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
                          TB_HOME / "modules.d" / m / "docker-compose.yml"):
                 if cand.exists():
                     files += ["-f", str(cand)]
-        return [*files, "--project-directory", host_project_dir(), *profiles]
+        return [*files, "--project-directory", project_dir, *profiles]
 
-    def host_project_dir() -> str:
-        """TB_HOME as the docker daemon sees it (the host path).
+    def project_name() -> str:
+        try:
+            text = (TB_HOME / "docker-compose.yml").read_text()
+        except OSError:
+            return ""
+        m = re.search(r"^name:\s*([A-Za-z0-9_.-]+)\s*$", text, re.MULTILINE)
+        return m.group(1) if m else ""
+
+    def host_project_dir():
+        """The service folder as the docker daemon sees it (host path), or None.
 
         The agent runs inside a container where TB_HOME is a bind mount (e.g.
         /srv/thermobench), but the daemon resolves relative bind sources on the
-        host. Without this, `docker compose` run by the agent would create empty
-        /srv/... directories on the host instead of mounting the service folder.
+        host. Using the container path would make `docker compose` create empty
+        /srv/... folders on the host instead of mounting the service folder.
         """
         if app.config["MODE"] != "docker":
             return str(TB_HOME)
-        cached = app.config.get("HOST_PROJECT_DIR")
-        if cached is not None:
+        cached = app.config.get("HOST_PROJECT_DIR", "unset")
+        if cached != "unset":
             return cached
-        result = str(TB_HOME)
+        result = None
+        name = project_name()
+        # 1) the compose plugin knows the host path of the project's config file
+        #    (works regardless of the bundled docker CLI version)
         try:
-            r = run(["docker", "inspect", os.uname().nodename, "--format",
-                     "{{range .Mounts}}{{.Source}}|{{.Destination}}{{println}}{{end}}"],
-                    timeout=30)
-            want = str(TB_HOME).rstrip("/")
-            for line in (r.stdout or "").splitlines():
-                src, _, dst = line.partition("|")
-                if dst.strip().rstrip("/") == want:
-                    result = src.strip()
-                    break
-            else:
-                log_warn = ("could not determine the host path of the service folder; "
-                            "compose bind mounts may be wrong")
-                print(f"[runtime-agent] WARN: {log_warn}", flush=True)
-        except Exception as e:
-            print(f"[runtime-agent] WARN: host path detection failed: {e}", flush=True)
+            r = run(["docker", "compose", "ls", "--format", "json"], timeout=30)
+            for entry in json.loads(r.stdout or "[]"):
+                if name and entry.get("Name") == name:
+                    cfg = (entry.get("ConfigFiles") or "").split(",")[0].strip()
+                    if cfg:
+                        result = str(Path(cfg).parent)
+                        break
+        except Exception:
+            pass
+        # 2) fall back to the agent's own bind mounts
+        if result is None:
+            try:
+                r = run(["docker", "inspect", os.uname().nodename, "--format",
+                         "{{range .Mounts}}{{.Source}}|{{.Destination}}{{println}}{{end}}"],
+                        timeout=30)
+                want = str(TB_HOME).rstrip("/")
+                for line in (r.stdout or "").splitlines():
+                    src, _, dst = line.partition("|")
+                    if dst.strip().rstrip("/") == want:
+                        result = src.strip()
+                        break
+            except Exception:
+                pass
+        if result is None:
+            print("[runtime-agent] WARN: cannot determine the host path of the "
+                  "service folder; compose operations are disabled", flush=True)
         app.config["HOST_PROJECT_DIR"] = result
         return result
 
@@ -129,8 +152,19 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
         return subprocess.run(cmd, cwd=cwd or TB_HOME, capture_output=True,
                               text=True, timeout=timeout)
 
+    class _Result:
+        def __init__(self, returncode: int, stdout: str = "", stderr: str = ""):
+            self.returncode = returncode
+            self.stdout = stdout
+            self.stderr = stderr
+
     def dc(*args, timeout=300):
-        return run(["docker", "compose", *compose_args(), *args], timeout=timeout)
+        project_dir = host_project_dir()
+        if project_dir is None:
+            return _Result(1, "", "cannot determine the host path of the service "
+                                  "folder; run docker compose on the host instead")
+        return run(["docker", "compose", *compose_args(project_dir), *args],
+                   timeout=timeout)
 
     def stack_services() -> list:
         """Compose services except the agent's own ("runtime") container."""
@@ -218,7 +252,6 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
         return jsonify({"ok": True, "agent": "thermobench-runtime", "mode": app.config["MODE"],
                         "tb_home": str(TB_HOME), "host_dir": host_project_dir(),
                         "modules": app.config["TB_MODULES"], "time": time.time()})
-
     # ---- stack management --------------------------------------------------------
     @app.get("/rapi/status")
     def status():

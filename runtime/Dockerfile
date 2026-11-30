@@ -4,10 +4,10 @@ FROM python:3.10-slim
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
- && curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-24.0.7.tgz \
+ && curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.3.1.tgz \
       | tar xz -C /usr/local/bin --strip-components=1 docker/docker \
  && mkdir -p /usr/local/lib/docker/cli-plugins \
- && curl -fsSL https://github.com/docker/compose/releases/download/v2.24.5/docker-compose-linux-x86_64 \
+ && curl -fsSL https://github.com/docker/compose/releases/download/v2.29.7/docker-compose-linux-x86_64 \
       -o /usr/local/lib/docker/cli-plugins/docker-compose \
  && chmod +x /usr/local/lib/docker/cli-plugins/docker-compose \
  && apt-get remove -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
