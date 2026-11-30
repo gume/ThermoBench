@@ -38,6 +38,8 @@
 #                                extra args narrow the run, e.g. "-q -k controller"
 #   controllers | pods           list controller pods (local + registered remote)
 #   ctl <name> up|down           start/stop one controller container
+#   ha [action]                  Home Assistant module: status|start|onboard|
+#                                token <t>|scripts|run <name> [json]
 #   docs                         URLs of the API documentation (Swagger UI)
 #
 # Ports: defaults are TB_PORT=8081 and TB_RUNTIME_PORT=8091 (8080/8090 are often
@@ -363,6 +365,28 @@ cmd_ctl() {
   echo
 }
 
+# ---- Home Assistant module ------------------------------------------------------
+cmd_ha() {
+  local action="${1:-status}"; shift || true
+  local base="http://localhost:$TB_RUNTIME_PORT/rapi/ha"
+  case "$action" in
+    status)   curl -sS "$base?reveal=1" ;;
+    start)    curl -sS -X POST "$base/start" ;;
+    onboard)  curl -sS -X POST "$base/onboard" -H 'Content-Type: application/json' \
+                -d "${1:-{\}}" ;;
+    token)    [ -n "${1:-}" ] || die "usage: tbctl ha token <long-lived-token>"
+              curl -sS -X POST "$base/token" -H 'Content-Type: application/json' \
+                -d "{\"token\":\"$1\"}" ;;
+    scripts)  curl -sS "$base/scripts" ;;
+    run)      local name="${1:-}"; shift || true
+              [ -n "$name" ] || die "usage: tbctl ha run <mqtt|bridge|heatpumpsn|onboard> [json]"
+              curl -sS -X POST "$base/scripts/$name" -H 'Content-Type: application/json' \
+                -d "${1:-{\}}" ;;
+    *) die "usage: tbctl ha [status|start|onboard|token <t>|scripts|run <name>]" ;;
+  esac
+  echo
+}
+
 cmd_docs() {
   cat <<EOF
 Documentation endpoints (open in a browser through the tunnel):
@@ -374,7 +398,7 @@ Documentation endpoints (open in a browser through the tunnel):
                   http://localhost:$TB_RUNTIME_PORT/rapi/openapi.json
   dashboard       http://localhost:$TB_PORT/
 Markdown docs in the repo: README.md, docs/GETTING_STARTED.md, docs/SCENARIO.md,
-docs/CONTROLLERS.md, docs/API.md
+docs/CONTROLLERS.md, docs/API.md, docs/HOME_ASSISTANT.md
 EOF
 }
 
@@ -405,6 +429,7 @@ case "$cmd" in
   ratest) cmd_ratest "$@" ;;
   controllers|pods) cmd_controllers ;;
   ctl) cmd_ctl "$@" ;;
+  ha) cmd_ha "$@" ;;
   docs) cmd_docs ;;
   help|--help|-h) cmd_help ;;
   *) die "unknown command '$cmd' (try: bin/tbctl help)" ;;

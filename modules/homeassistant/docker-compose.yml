@@ -1,8 +1,16 @@
-# Module: Home Assistant. Enable with TB_MODULES="homeassistant".
-# First start creates ./volumes/homeassistant/ (HA config) inside the service
-# folder; complete onboarding at http://<host>:${TB_HA_PORT:-8123}/
+# Module: Home Assistant. Enable with TB_MODULES="homeassistant" (add "mqtt" for
+# the broker the bridge and the HA MQTT integration talk to).
+#
+#   bin/tbctl up                       # or: docker compose --profile homeassistant up -d
+#   curl -X POST localhost:8091/rapi/ha/onboard            # create the owner + token
+#   curl -X POST localhost:8091/rapi/ha/scripts/mqtt       # add the MQTT integration
+#   curl -X POST localhost:8091/rapi/ha/scripts/heatpumpsn # install the HeatpumpsN blueprint
+#
+# Home Assistant keeps its configuration in ./volumes/homeassistant (inside the
+# service folder, git-ignored). Nothing is installed on the host.
 services:
   homeassistant:
+    # "stable" is the latest release of Home Assistant.
     image: ghcr.io/home-assistant/home-assistant:stable
     container_name: thermobench-ha
     profiles: ["homeassistant"]
@@ -13,3 +21,21 @@ services:
       - ./volumes/homeassistant:/config
     environment:
       TZ: ${TZ:-UTC}
+
+  # Mirrors the simulated plant into Home Assistant: every sensor and control of
+  # the running scenario becomes an entity (MQTT discovery). It follows scenario
+  # switches on its own, so it never needs a restart when you upload a new one.
+  ha-bridge:
+    build: ./modules/homeassistant/bridge
+    image: thermobench/ha-bridge:latest
+    container_name: thermobench-ha-bridge
+    profiles: ["homeassistant"]
+    restart: unless-stopped
+    depends_on: [homeassistant]
+    environment:
+      SIM_URL: http://simulator:8080
+      MQTT_HOST: ${TB_HA_MQTT_HOST:-mosquitto}
+      MQTT_PORT: ${TB_HA_MQTT_PORT:-1883}
+      TB_MQTT_PREFIX: ${TB_MQTT_PREFIX:-thermobench}
+      HA_DISCOVERY_PREFIX: ${TB_HA_DISCOVERY_PREFIX:-homeassistant}
+      BRIDGE_INTERVAL: ${TB_HA_BRIDGE_INTERVAL:-10}

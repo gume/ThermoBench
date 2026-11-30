@@ -141,8 +141,12 @@ Code transfer to the remote (pick one; none of them install anything on either h
   `diagram.svg` (scenario schematic with live values), `openapi.json`, and the Swagger
   UI on `/docs`.
 - MQTT (optional, `--mqtt-host` / enabled by the `mqtt` module):
-  publish `{prefix}/{sim}/sensors/{comp}/{sensor}` + `{prefix}/{sim}/time`;
-  subscribe `{prefix}/{sim}/control/{comp}/{ctrl}/set`, `.../param/{comp}/{p}/set`,
+  publish `{prefix}/{sim}/sensors/{comp}/{sensor}`, `{prefix}/{sim}/controls/{comp}/{ctrl}`
+  and `{prefix}/{sim}/time`; a retained `{prefix}/{sim}/status` (`online`/`offline`, with a
+  last-will) says whether the simulator is alive;
+  subscribe `{prefix}/{sim}/control/{comp}/{ctrl}/set`,
+  `{prefix}/{sim}/control/{comp}/{ctrl}/pulse` (drive a momentary control for N seconds,
+  the simulator releases it), `.../param/{comp}/{p}/set`,
   `{prefix}/{sim}/sim/{start|stop|restart|step}`.
   A scenario's `mqtt:` section maps an external controller's own topics onto its
   controls and sensors ([docs/SCENARIO.md](docs/SCENARIO.md)).
@@ -238,11 +242,17 @@ folder (path traversal is rejected with 403).
 | `POST /rapi/controllers/<name>/up` `·` `/down` | start/stop one controller container |
 | `POST /rapi/controllers/register` | register/heartbeat an external controller (TTL 120 s) |
 | `POST /rapi/controllers/<name>/unregister` | drop it from the registry |
+| `GET /rapi/ha` | Home Assistant module status (`?reveal=1` includes the token) |
+| `POST /rapi/ha/start` | start the module containers (HA, the bridge, the broker) |
+| `POST /rapi/ha/onboard` | create the HA owner user + a long-lived token, store it in `state/homeassistant.json` |
+| `POST /rapi/ha/token` | adopt a token you created in the HA UI |
+| `GET /rapi/ha/scripts` `·` `POST /rapi/ha/scripts/<name>` | integration scripts: `mqtt`, `bridge`, `heatpumpsn`, `onboard` |
 | `GET /rapi/openapi.json` `·` `GET /rapi/docs` | this API as OpenAPI 3.0 / Swagger UI |
 
 Dev-side shortcuts (through the tunnel): `bin/tbctl rapi <path>`,
 `bin/tbctl push-api`, `bin/tbctl shot <url> <out.png>`, `bin/tbctl ratest`,
-`bin/tbctl controllers`, `bin/tbctl ctl <name> up|down`, `bin/tbctl docs`.
+`bin/tbctl controllers`, `bin/tbctl ctl <name> up|down`, `bin/tbctl ha <action>`,
+`bin/tbctl docs`.
 
 ## Documentation
 
@@ -251,6 +261,7 @@ Dev-side shortcuts (through the tunnel): `bin/tbctl rapi <path>`,
 | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | install the runtime on a headless host, tunnel in, run the first simulation |
 | [docs/SCENARIO.md](docs/SCENARIO.md) | scenario file reference: components, ports, parameters, the `mqtt:` mapping, examples |
 | [docs/CONTROLLERS.md](docs/CONTROLLERS.md) | controller pods: lifecycle, local vs remote, writing your own, the HeatpumpsN pod |
+| [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md) | the Home Assistant module: onboarding and tokens over the API, the MQTT bridge, integration scripts, the HeatpumpsN blueprint |
 | [docs/API.md](docs/API.md) | the REST API as a workflow: build a scenario, upload, run, drive it |
 
 The API documents itself, always in sync with the running build:
@@ -311,8 +322,12 @@ then restart (`POST /rapi/restart` or `bin/tbctl restart`).
   instead — the simulator will use the host's broker.
 - **control** — demo control logic: a thermostat that reads the room sensor and drives
   the boiler setpoint over the REST API.
-- **homeassistant** — Home Assistant on host port `TB_HA_PORT` (default 8124; 8123 is
-  often already taken by a host-level HA), config in `volumes/homeassistant/`.
+- **homeassistant** — Home Assistant (latest release image) on host port `TB_HA_PORT`
+  (default 8124; 8123 is often already taken by a host-level HA), config in
+  `volumes/homeassistant/`, plus a bridge that mirrors every simulated sensor and
+  control into HA over MQTT discovery. Onboarding, tokens and the integration scripts
+  (MQTT, the HeatpumpsN blueprint, the bridge) are driven through `POST /rapi/ha/...` —
+  see [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md).
 - **screenshot** — headless chromium service; powers `GET /rapi/screenshot` and
   `bin/tbctl shot`.
 

@@ -1,0 +1,238 @@
+"""Home Assistant manager: onboarding, token handling and the integration scripts.
+
+The Home Assistant HTTP API is replaced by a fake transport, so these tests describe
+the exact requests the runtime makes (onboarding, login flow, config flow) without a
+Home Assistant instance.
+"""
+import json
+
+import pytest
+
+from runtime.ha import HEATPUMPSN_BLUEPRINT_REL, HaError, HaManager
+
+BLUEPRINT = "blueprint:\n  name: HeatpumpsN heating keep-alive\n  domain: automation\n"
+
+
+class FakeHa:
+    """Minimal HA: onboarding, login flow, long-lived tokens, config flow."""
+
+    def __init__(self, steps=("user", "core_config", "analytics")):
+        self.steps = list(steps)
+        self.calls = []
+        self.tokens = {"access-token", "llat"}
+        self.version = "2025.1.0"
+
+    def __call__(self, method, url, body=None, headers=None, timeout=30):
+        path = url.split("://", 1)[1].split("/", 1)[1]
+        path = "/" + path
+        self.calls.append((method, path, body))
+        auth = (headers or {}).get("Authorization", "")
+        token = auth.replace("Bearer ", "")
+
+        if method == "GET" and path == "/api/onboarding":
+            return 200, [{"step": s, "done": False} for s in self.steps]
+        if method == "POST" and path == "/api/onboarding/users":
+            assert body["username"]
+            assert body["client_id"].startswith("http://localhost:")
+            self.steps.remove("user")
+            return 200, {"auth_code": "code-123"}
+        if method == "POST" and path.startswith("/api/onboarding/"):
+            # the wizard steps after the owner user require the access token
+            if token not in self.tokens:
+                return 401, {"message": "Unauthorized"}
+            if path.endswith("/integration") and not body.get("client_id"):
+                return 400, {"message": "invalid client id or redirect uri"}
+            self.steps = [s for s in self.steps if s not in path]
+            return 200, {}
+        if method == "POST" and path == "/auth/token":
+            if body["grant_type"] != "authorization_code":
+                return 400, {"error": "unsupported"}
+            if body["code"] != "code-123":
+                return 400, {"error": "invalid_grant"}
+            return 200, {"access_token": "access-token", "refresh_token": "r"}
+        if method == "POST" and path == "/auth/login_flow":
+            return 200, {"flow_id": "flow-1", "type": "form", "step_id": "init"}
+        if method == "POST" and path == "/auth/login_flow/flow-1":
+            if body["password"] != "thermobench":
+                return 200, {"type": "form", "errors": {"base": "invalid_auth"}}
+            return 200, {"type": "create_entry", "result": "code-123"}
+        if method == "POST" and path == "/api/auth/long_lived_access_token":
+            if token not in self.tokens:
+                return 401, {"message": "unauthorized"}
+            return 200, "llat"
+        if method == "GET" and path == "/api/config":
+            if token not in self.tokens:
+                return 401, {"message": "unauthorized"}
+            return 200, {"version": self.version, "location_name": "Home"}
+        if method == "POST" and path == "/api/config/config_entries/flow":
+            return 200, {"flow_id": "mqtt-1", "type": "form", "step_id": "broker"}
+        if method == "POST" and path == "/api/config/config_entries/flow/mqtt-1":
+            return 200, {"type": "create_entry", "title": "MQTT",
+                         "result": {"entry_id": "abc"}}
+        if method == "POST" and path == "/api/services/automation/reload":
+            return 200, []
+        return 404, {"message": f"no route {path}"}
+
+
+@pytest.fixture
+def fake():
+    return FakeHa()
+
+
+@pytest.fixture
+def manager(tmp_path, fake):
+    return HaManager(tmp_path, url="http://ha.test:8123", port=8124, http=fake,
+                     fetch=lambda url: BLUEPRINT)
+
+
+def test_status_before_onboarding(manager):
+    st = manager.status()
+    assert st["reachable"] is True
+    assert st["onboarded"] is False
+    assert st["onboarding_steps"] == ["user", "core_config", "analytics"]
+    assert st["token_set"] is False
+    assert "mqtt" in st["scripts"] and "heatpumpsn" in st["scripts"]
+
+
+def test_onboard_creates_user_and_token(manager, fake, tmp_path):
+    out = manager.onboard()
+    assert out["token"] == "llat"
+    assert out["username"] == "thermobench"
+    assert out["version"] == "2025.1.0"
+    assert out["owner_created"] is True
+    # the wizard steps were finished with the access token
+    paths = [c[1] for c in fake.calls]
+    assert "/api/onboarding/users" in paths
+    assert "/api/onboarding/core_config" in paths
+    assert out["steps_completed"] == ["core_config", "analytics"]
+    # the token is persisted inside the service folder
+    state = json.loads((tmp_path / "state" / "homeassistant.json").read_text())
+    assert state["token"] == "llat"
+    assert state["port"] == "8124"
+
+
+def test_onboard_on_an_existing_instance_logs_in(manager, fake):
+    fake.steps = []
+    out = manager.onboard(password="thermobench")
+    assert out["token"] == "llat"
+    assert out["owner_created"] is False
+    assert any(c[1] == "/auth/login_flow" for c in fake.calls)
+
+
+def test_onboard_reports_bad_credentials(manager, fake):
+    fake.steps = []
+    with pytest.raises(HaError) as exc:
+        manager.onboard(password="wrong")
+    assert "login" in str(exc.value)
+
+
+def test_adopt_token(manager, fake):
+    assert manager.adopt_token("llat")["version"] == "2025.1.0"
+    assert manager.token == "llat"
+    with pytest.raises(HaError):
+        manager.adopt_token("nope")
+
+
+def test_status_hides_the_token_unless_asked(manager):
+    manager.adopt_token("llat")
+    assert manager.status()["token_set"] is True
+    assert "token" not in manager.status()
+    assert manager.status(reveal=True)["token"] == "llat"
+
+
+def test_scripts_need_a_token(manager):
+    with pytest.raises(HaError):
+        manager.run_script("mqtt", {})
+
+
+def test_mqtt_script_drives_the_config_flow(manager, fake):
+    manager.adopt_token("llat")
+    out = manager.run_script("mqtt", {"broker": "mosquitto", "port": 1883})
+    assert out["created"] is True
+    start = [c for c in fake.calls if c[1] == "/api/config/config_entries/flow"][-1]
+    assert start[2]["handler"] == "mqtt"
+    submit = [c for c in fake.calls
+              if c[1] == "/api/config/config_entries/flow/mqtt-1"][-1]
+    assert submit[2]["broker"] == "mosquitto"
+    # discovery is always on in current HA; the payload carries the collapsed
+    # "other settings" section the flow expects
+    assert submit[2]["other_settings"]["transport"] == "tcp"
+    assert submit[2]["other_settings"]["set_ca_cert"] == "off"
+
+
+def test_heatpumpsn_script_installs_the_blueprint(manager, tmp_path):
+    manager.adopt_token("llat")
+    ran = []
+
+    def exec_in(service, argv, env=None):
+        ran.append((service, argv))
+        return 0, "published 17 entities"
+
+    manager._exec_in = exec_in
+    out = manager.run_script("heatpumpsn", {})
+    target = tmp_path / "volumes" / "homeassistant" / HEATPUMPSN_BLUEPRINT_REL
+    assert target.is_file()
+    assert "blueprint:" in target.read_text()
+    assert out["blueprint"] == HEATPUMPSN_BLUEPRINT_REL
+    assert out["reloaded"] is True
+    assert ran and ran[0][0] == "ha-bridge"
+    assert "/app/controller_entities.py" in ran[0][1]
+
+
+def test_bridge_script_runs_the_container_once(manager):
+    manager.adopt_token("llat")
+    calls = []
+    manager._exec_in = lambda service, argv, env=None: (calls.append((service, argv, env)) or (0, "3 entities"))
+    out = manager.run_script("bridge", {})
+    assert out["returncode"] == 0
+    assert calls[0][0] == "ha-bridge"
+    assert calls[0][2]["BRIDGE_ONESHOT"] == "1"
+
+
+def test_unknown_script(manager):
+    manager.adopt_token("llat")
+    with pytest.raises(HaError):
+        manager.run_script("nonsense", {})
+
+
+def test_blueprint_is_validated(manager, tmp_path):
+    manager.adopt_token("llat")
+    manager._fetch = lambda url: "<html>404</html>"
+    with pytest.raises(HaError):
+        manager.run_script("heatpumpsn", {})
+    assert not (tmp_path / "volumes" / "homeassistant" / HEATPUMPSN_BLUEPRINT_REL).exists()
+
+
+def test_unreachable_instance_is_reported(tmp_path):
+    def boom(*a, **k):
+        raise HaError("connection refused")
+    st = HaManager(tmp_path, url="http://nope:8123", http=boom).status()
+    assert st["reachable"] is False
+    assert "not reachable" in st["error"]
+
+
+def test_onboard_takes_the_long_lived_token_over_the_websocket(tmp_path, fake):
+    """Modern Home Assistant only issues long-lived tokens over its websocket API."""
+    calls = []
+
+    def exec_in(service, argv, env=None):
+        calls.append((service, argv, env))
+        return 0, 'noise line\n{"token": "llat-ws"}'
+
+    m = HaManager(tmp_path, url="http://ha.test:8123", http=fake, exec_in=exec_in)
+    out = m.onboard()
+    assert out["token"] == "llat-ws"
+    assert m.token == "llat-ws"
+    assert calls[0][0] == "homeassistant"
+    assert "auth/long_lived_access_token" in calls[0][1][2]
+    assert calls[0][2]["HA_TOKEN"] == "access-token"
+
+
+def test_onboard_reports_a_failed_websocket_token(tmp_path, fake):
+    def exec_in(service, argv, env=None):
+        return 1, '{"error": "auth failed"}'
+
+    m = HaManager(tmp_path, url="http://ha.test:8123", http=fake, exec_in=exec_in)
+    with pytest.raises(HaError) as exc:
+        m.onboard()
+    assert "long-lived token" in str(exc.value)

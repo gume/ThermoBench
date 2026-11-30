@@ -230,7 +230,48 @@ curl -s http://localhost:8081/api/sensors | jq '.sensors | with_entries(select(
 Expect: heater off for the first ~180 s (anti-short-cycle), then pumps on, the mixer
 opens through a 30 s flush and tracks the 35 °C floor setpoint, the rooms warm up.
 
-## 10. Stop / clean up
+## 10. Put it in Home Assistant
+
+Home Assistant is a module too. It runs next to the simulator, and a bridge turns every
+simulated sensor and control into an HA entity.
+
+```bash
+# on the target: enable the module (mqtt is needed for the bridge and discovery)
+#   TB_MODULES="mqtt homeassistant controllers screenshot"
+#   TB_HA_PORT=8124
+bin/tbctl up                                # pulls the latest HA image, starts the bridge
+
+# from the dev machine: add one more forward to the tunnel, then
+ssh -N -L 8124:localhost:8124 -p 6622 gume@<host> &
+bin/tbctl ha status                         # reachable, not onboarded
+bin/tbctl ha onboard                        # owner "thermobench" + a long-lived token
+bin/tbctl ha run mqtt '{"broker":"mosquitto","port":1883}'   # add the MQTT integration
+bin/tbctl ha run bridge                     # push the entities now (it also does this every 10 s)
+```
+
+Open <http://localhost:8124/> — device **ThermoBench heatpumpsn_house** with 17
+components: room temperatures, boiler/radiator/floor values as sensors, the boiler,
+pump and mixer controls as `switch`/`number`/`button` entities. Toggle
+`switch.thermobench_heatpumpsn_house_boiler1_on` and the plant follows within one tick:
+
+```bash
+curl -s http://localhost:8081/api/components/boiler1/controls   # -> {"on": false, ...}
+```
+
+Finally the HeatpumpsN Home Assistant files (blueprint from
+<https://github.com/gume/HeatpumpsN> + entities for the controller's own topics):
+
+```bash
+bin/tbctl ha run heatpumpsn
+```
+
+then Settings → Automations → Blueprints → *HeatpumpsN heating keep-alive* → create one
+automation per heating switch (interval 120 s). From now on Home Assistant is what keeps
+the demand alive, so set `HPN_HA_STUB=0` for the pod and restart it.
+
+Details, the token model and every script: [HOME_ASSISTANT.md](HOME_ASSISTANT.md).
+
+## 11. Stop / clean up
 
 ```bash
 bin/tbctl ctl heatpumpsn down                        # stop the controller first (optional)

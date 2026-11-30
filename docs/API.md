@@ -139,16 +139,29 @@ With the `mqtt` module enabled the simulator publishes and subscribes on:
 
 ```
 publish    thermobench/<scenario>/time                              sim seconds
+publish    thermobench/<scenario>/status                            online / offline (retained)
 publish    thermobench/<scenario>/sensors/<component>/<sensor>      every tick
+publish    thermobench/<scenario>/controls/<component>/<control>    every tick, JSON
 subscribe  thermobench/<scenario>/control/<component>/<control>/set JSON or raw value
+subscribe  thermobench/<scenario>/control/<component>/<control>/pulse seconds (default 1)
 subscribe  thermobench/<scenario>/param/<component>/<param>/set     JSON or raw value
 subscribe  thermobench/<scenario>/sim/{start|stop|restart|step}
 ```
+
+The control values are published so a client can mirror the plant state without
+polling: that is what the Home Assistant bridge uses
+([HOME_ASSISTANT.md](HOME_ASSISTANT.md)). The `pulse` topic exists for momentary
+controls (the mixer's `pulse_open` / `pulse_close`): publish `5` and the simulator holds
+the control for five seconds and releases it itself, which is exactly what a stateless
+MQTT client such as an HA `button` needs.
 
 ```bash
 docker compose exec mosquitto mosquitto_sub -t 'thermobench/#' -v
 docker compose exec mosquitto mosquitto_pub \
   -t thermobench/my_house/control/boiler1/setpoint/set -m 58
+docker compose exec mosquitto mosquitto_pub \
+  -t thermobench/my_house/control/mixer1/pulse_open/pulse -m 5
+curl -s $API/components/mixer1/sensors | jq '.sensors.position'   # valve moved open
 ```
 
 A scenario with an `mqtt:` section additionally maps external topics onto its controls

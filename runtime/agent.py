@@ -22,6 +22,12 @@ and inspect the running environment through a tunnel (localhost:xxxx):
   POST /rapi/controllers/<name>/up|down start/stop a local controller container
   POST /rapi/controllers/register       register an external controller (heartbeat)
   POST /rapi/controllers/<n>/unregister drop one from the registry
+  GET  /rapi/ha                         Home Assistant module status
+  POST /rapi/ha/start                   start the module containers
+  POST /rapi/ha/onboard                 create the owner user + long-lived token
+  POST /rapi/ha/token                   adopt an existing long-lived token
+  GET  /rapi/ha/scripts                 the integration scripts
+  POST /rapi/ha/scripts/<name>          run one (mqtt, bridge, heatpumpsn, onboard)
   GET  /rapi/openapi.json | /rapi/docs  this API, machine-readable / Swagger UI
 
 Safety: every file path is resolved and confined to TB_HOME (the service
@@ -45,6 +51,11 @@ import urllib.request
 from pathlib import Path
 
 from flask import Flask, Response, jsonify, request, send_file
+
+try:                                    # imported as a package (tests, tooling)
+    from .ha import HaManager
+except ImportError:                     # run as a script: python3 runtime/agent.py
+    from ha import HaManager
 
 DEFAULT_TB_HOME = Path(__file__).resolve().parents[1]
 
@@ -106,6 +117,10 @@ Every path is confined to the service folder; nothing outside it is read or writ
 """.strip()
 
 
+def _truthy(value) -> bool:
+    return str(value).lower() in ("1", "true", "yes", "on")
+
+
 def agent_spec(tb_home, mode: str) -> dict:
     """OpenAPI 3.0 description of the runtime agent API."""
 
@@ -133,6 +148,9 @@ def agent_spec(tb_home, mode: str) -> dict:
         "tags": [{"name": "stack", "description": "Containers: status, logs, lifecycle"},
                  {"name": "code", "description": "Code transfer and file access"},
                  {"name": "controllers", "description": "Controller pods and the remote registry"},
+                 {"name": "homeassistant",
+                  "description": "The Home Assistant module: module lifecycle, onboarding, "
+                                 "integration scripts (MQTT, bridge, HeatpumpsN)"},
                  {"name": "debug", "description": "Tests, commands, screenshots"}],
         "paths": {
             "/rapi/health": {"get": {"tags": ["stack"], "summary": "Agent info",
@@ -231,6 +249,72 @@ def agent_spec(tb_home, mode: str) -> dict:
                 "parameters": [p("name")],
                 "responses": {"200": o("compose output"), "404": e("unknown controller"),
                               "501": e("agent has no docker access")}}},
+            "/rapi/ha": {"get": {
+                "tags": ["homeassistant"],
+                "summary": "Home Assistant module status",
+                "description": "Reachability, onboarding state, stored user, token present, "
+                               "Home Assistant version and the available scripts. "
+                               "`?reveal=1` also returns the token.",
+                "parameters": [q("reveal", "1 = include the long-lived token")],
+                "responses": {"200": o("module status")}}},
+            "/rapi/ha/start": {"post": {
+                "tags": ["homeassistant"],
+                "summary": "Start the module containers",
+                "description": "`docker compose up -d` for the homeassistant profile "
+                               "(Home Assistant, the simulator bridge and the MQTT broker "
+                               "when the mqtt module is enabled), then wait until HA answers. "
+                               "The module must be listed in TB_MODULES.",
+                "responses": {"200": o("compose output + status"),
+                              "400": e("module not enabled or compose unavailable")}}},
+            "/rapi/ha/onboard": {"post": {
+                "tags": ["homeassistant"],
+                "summary": "Create the owner user and a long-lived token",
+                "description": "Runs Home Assistant's own onboarding (`POST /api/onboarding/"
+                               "users`), then the login flow and "
+                               "`/api/auth/long_lived_access_token`. On an instance that is "
+                               "already onboarded it logs in with the given (or previously "
+                               "stored) credentials instead. The token is stored in "
+                               "`state/homeassistant.json` and returned once.",
+                "requestBody": {"content": {"application/json": {"schema": {
+                    "type": "object", "properties": {
+                        "username": {"type": "string", "default": "thermobench"},
+                        "password": {"type": "string", "default": "thermobench"},
+                        "name": {"type": "string", "description": "display name of the owner"},
+                        "language": {"type": "string", "default": "en"},
+                        "lifespan": {"type": "integer", "default": 3650,
+                                     "description": "token validity in days"},
+                        "wait": {"type": "number", "default": 90,
+                                 "description": "seconds to wait for HA to answer"}}},
+                    "example": {"username": "thermobench", "password": "thermobench"}}}},
+                "responses": {"200": o("url, username, token, version"),
+                              "400": e("HA unreachable or onboarding refused")}}},
+            "/rapi/ha/token": {"post": {
+                "tags": ["homeassistant"],
+                "summary": "Adopt an existing long-lived token",
+                "description": "When you onboarded Home Assistant by hand in the browser, "
+                               "create a token under Profile -> Security and post it here. "
+                               "It is verified against `/api/config` before it is stored.",
+                "requestBody": {"required": True, "content": {"application/json": {"schema": {
+                    "type": "object", "required": ["token"],
+                    "properties": {"token": {"type": "string"}}}}}},
+                "responses": {"200": o("stored"), "400": e("rejected")}}},
+            "/rapi/ha/scripts": {"get": {
+                "tags": ["homeassistant"],
+                "summary": "Integration scripts",
+                "responses": {"200": o("name + description per script")}}},
+            "/rapi/ha/scripts/{name}": {"post": {
+                "tags": ["homeassistant"],
+                "summary": "Run an integration script",
+                "description": "`mqtt` adds the MQTT integration (broker, discovery), "
+                               "`bridge` republishes the simulator entities, `heatpumpsn` "
+                               "installs the HeatpumpsN blueprint and controller entities, "
+                               "`onboard` is the same as POST /rapi/ha/onboard. The body is "
+                               "passed to the script as parameters.",
+                "parameters": [p("name", "mqtt | bridge | heatpumpsn | onboard")],
+                "requestBody": {"content": {"application/json": {"schema": {
+                    "type": "object", "additionalProperties": True},
+                    "example": {"broker": "mosquitto", "port": 1883}}}},
+                "responses": {"200": o("script result"), "400": e("failed or unknown script")}}},
             "/rapi/openapi.json": {"get": {"tags": ["debug"], "summary": "This document",
                                            "responses": {"200": o("OpenAPI 3.0")}}},
             "/rapi/docs": {"get": {"tags": ["debug"], "summary": "Swagger UI",
@@ -254,6 +338,13 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
     app.config["TB_MODULES"] = [m for m in os.environ.get("TB_MODULES", "").split() if m]
     app.config["TB_SCENARIO"] = os.environ.get("TB_SCENARIO", "scenarios/demo_house.yaml")
     app.config["TB_PORT"] = os.environ.get("TB_PORT", "8081")
+    app.config["HA_PORT"] = os.environ.get("TB_HA_PORT", "8124")
+    # inside the stack the module is reached by service name; stand-alone hosts use
+    # the published port instead
+    app.config["HA_URL"] = (os.environ.get("HA_URL")
+                            or (f"http://homeassistant:8123"
+                                if app.config["MODE"] == "docker"
+                                else f"http://localhost:{app.config['HA_PORT']}"))
     app.config["MAX_TEXT_BYTES"] = 2 * 1024 * 1024
 
     TB_HOME: Path = app.config["TB_HOME"]
@@ -700,6 +791,74 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
     @app.post("/rapi/controllers/<name>/down")
     def controllers_down(name):
         return controller_action(name, "down")
+
+    # ---- Home Assistant module -----------------------------------------------------
+    def ha_stack_up() -> dict:
+        services = [s for s in ("mosquitto", "homeassistant", "ha-bridge")
+                    if s in stack_services()]
+        if "homeassistant" not in services:
+            raise RuntimeError("the homeassistant module is not enabled: add it to "
+                               "TB_MODULES (config/tb.env) and restart the stack")
+        r = dc("up", "-d", *services, timeout=900)
+        if r.returncode != 0:
+            raise RuntimeError(f"compose up failed: {(r.stderr or r.stdout)[-2000:]}")
+        return {"services": services, "output": (r.stdout or "")[-4000:]}
+
+    def ha_exec(service: str, argv: list, env: dict | None = None) -> tuple:
+        opts = [f"--env={k}={v}" for k, v in (env or {}).items()]
+        r = dc("exec", "-T", *opts, service, *argv, timeout=180)
+        return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+    HA = HaManager(TB_HOME, url=app.config["HA_URL"], port=app.config["HA_PORT"],
+                   log=lambda m: print(f"[runtime-agent] {m}", flush=True),
+                   exec_in=ha_exec, stack_up=ha_stack_up)
+
+    @app.get("/rapi/ha")
+    def ha_status():
+        reveal = _truthy(request.args.get("reveal", ""))
+        try:
+            return jsonify({"ok": True, **HA.status(reveal=reveal)})
+        except Exception as e:
+            return err(e, 500)
+
+    @app.post("/rapi/ha/start")
+    def ha_start():
+        try:
+            return jsonify({"ok": True, **HA.start()})
+        except Exception as e:
+            return err(e, 400)
+
+    @app.post("/rapi/ha/onboard")
+    def ha_onboard():
+        body = request.get_json(silent=True) or {}
+        try:
+            return jsonify({"ok": True, **HA.onboard(
+                username=body.get("username"), password=body.get("password"),
+                name=body.get("name"), language=body.get("language") or "en",
+                lifespan=int(body.get("lifespan") or 3650),
+                wait=float(body.get("wait") or 90))})
+        except Exception as e:
+            return err(e, 400)
+
+    @app.post("/rapi/ha/token")
+    def ha_token():
+        body = request.get_json(silent=True) or {}
+        try:
+            return jsonify({"ok": True, **HA.adopt_token(body.get("token", ""))})
+        except Exception as e:
+            return err(e, 400)
+
+    @app.get("/rapi/ha/scripts")
+    def ha_scripts():
+        return jsonify({"ok": True, "scripts": HA.scripts()})
+
+    @app.post("/rapi/ha/scripts/<name>")
+    def ha_script(name):
+        body = request.get_json(silent=True) or {}
+        try:
+            return jsonify({"ok": True, **HA.run_script(name, body)})
+        except Exception as e:
+            return err(e, 400)
 
     # ---- agent self-description ---------------------------------------------------
     @app.get("/rapi/openapi.json")

@@ -133,3 +133,31 @@ def test_rapi_test_reports_failure_when_compose_unavailable(sandbox):
 
 def test_logs_404_when_missing(client):
     assert client.get("/rapi/logs?service=nope").status_code == 404
+
+
+def test_ha_status_venv_mode(client, sandbox):
+    j = client.get("/rapi/ha").get_json()
+    assert j["ok"] is True
+    assert j["reachable"] is False        # no Home Assistant in this sandbox
+    assert j["onboarded"] is False
+    assert j["config_dir"] == str(sandbox / "volumes" / "homeassistant")
+    assert "heatpumpsn" in j["scripts"]
+
+
+def test_ha_scripts_listing(client):
+    j = client.get("/rapi/ha/scripts").get_json()
+    names = [s["name"] for s in j["scripts"]]
+    assert names == ["mqtt", "bridge", "heatpumpsn", "onboard"]
+    assert all(s["description"] for s in j["scripts"])
+
+
+def test_ha_script_without_token_is_a_400(client):
+    r = client.post("/rapi/ha/scripts/mqtt", json={})
+    assert r.status_code == 400
+    assert "token" in r.get_json()["error"]
+
+
+def test_ha_start_without_module_is_a_400(client):
+    r = client.post("/rapi/ha/start")
+    assert r.status_code == 400
+    assert r.get_json()["ok"] is False
