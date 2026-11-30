@@ -16,13 +16,15 @@
 # lives inside the folder this script runs from (the actual folder, never $HOME);
 # nothing is installed on the host OS.
 #
-# Env overrides: TB_REPO, TB_BRANCH, TB_RUNTIME_PORT, TB_APPS. TB_HOME is always
-# the folder the script runs from.
+# Env overrides: TB_REPO, TB_BRANCH, TB_PORT, TB_RUNTIME_PORT, TB_APPS, and
+# TB_RUNTIME_PROJECT/TB_AGENT_CONTAINER for a second install on the same host.
+# TB_HOME is always the folder the script runs from.
 set -eu
 
 TB_HOME="$PWD"
 TB_REPO="${TB_REPO:-https://github.com/gume/ThermoBench}"
 TB_BRANCH="${TB_BRANCH:-main}"
+TB_PORT="${TB_PORT:-8081}"
 TB_RUNTIME_PORT="${TB_RUNTIME_PORT:-8091}"
 TB_APPS="${TB_APPS:-simulator}"
 
@@ -95,7 +97,7 @@ if [ ! -f config/tb.env ]; then
 # ThermoBench config on this host (git-ignored, created by install.sh).
 # Empty TB_RUNTIME_URL = local mode: this machine runs the stack.
 : "\${TB_RUNTIME_URL:=}"
-: "\${TB_PORT:=8081}"
+: "\${TB_PORT:=$TB_PORT}"
 : "\${TB_RUNTIME_PORT:=$TB_RUNTIME_PORT}"
 # absolute path of this folder on the host: the agent container mounts it under the
 # same name, so compose builds the apps from paths the docker CLI can read
