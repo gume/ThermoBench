@@ -1,7 +1,6 @@
-# Module: Home Assistant. Enable with TB_MODULES="homeassistant" (add "mqtt" for
-# the broker the bridge and the HA MQTT integration talk to).
+# App: Home Assistant, profile "homeassistant".
 #
-#   bin/tbctl up                       # or: docker compose --profile homeassistant up -d
+#   bin/tbctl deploy homeassistant          # deploys mqtt first (depends_on)
 #   curl -X POST localhost:8091/rapi/ha/onboard            # create the owner + token
 #   curl -X POST localhost:8091/rapi/ha/scripts/mqtt       # add the MQTT integration
 #   curl -X POST localhost:8091/rapi/ha/scripts/heatpumpsn # install the HeatpumpsN blueprint
@@ -28,7 +27,7 @@ services:
   # the running scenario becomes an entity (MQTT discovery). It follows scenario
   # switches on its own, so it never needs a restart when you upload a new one.
   ha-bridge:
-    build: ./modules/homeassistant/bridge
+    build: ./apps/homeassistant/bridge
     image: thermobench/ha-bridge:latest
     container_name: thermobench-ha-bridge
     profiles: ["homeassistant"]

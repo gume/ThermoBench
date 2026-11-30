@@ -1,0 +1,15 @@
+{
+  "name": "simulator",
+  "description": "The simulation core: tick engine, scenario loader, web dashboard, REST API and MQTT bridge. Deployed by default; it also provides the stack's docker-compose.yml.",
+  "kind": "core",
+  "profile": "simulator",
+  "compose": "docker-compose.yml",
+  "services": ["simulator"],
+  "files": ["thermobench", "scenarios", "tests", "docs", "Dockerfile",
+            "docker-entrypoint.sh", "requirements.txt", "requirements-dev.txt",
+            "docker-compose.yml"],
+  "depends_on": [],
+  "default": true,
+  "scenario": "scenarios/demo_house.yaml",
+  "ports": {"http": 8081}
+}

@@ -197,7 +197,7 @@ create the tunnel). The complete mapping:
 |---|---|
 | `status` | `GET /rapi/status` (containers + live simulator) and `GET /api/status` |
 | `ps` | `GET /rapi/status` → `.stack.containers` |
-| `install` | `POST /rapi/install` (build images / create `.venv`) |
+| `install` | `POST /rapi/install` (build the images of the deployed apps) |
 | `up` `start` | `POST /rapi/up` |
 | `down` `stop` | `POST /rapi/down` (keeps the agent; `?all=1` tears down everything) |
 | `restart` | `POST /rapi/restart` |
@@ -208,8 +208,9 @@ create the tunnel). The complete mapping:
 | `api <path>` | the simulator itself: `GET /api/<path>` |
 | `rapi <path>` | `GET /rapi/<path>` |
 | `shot <url> <out>` | `GET /rapi/screenshot?url=…&full=0` (PNG body) |
-| `controllers` | `GET /rapi/controllers` |
-| `ctl <name> up\|down` | `POST /rapi/controllers/<name>/up` · `/down` |
+| `apps` | `GET /rapi/apps` |
+| `deploy [app...]` | `POST /rapi/deploy` |
+| `app <name> deploy\|up\|down` | `POST /rapi/apps/<name>/deploy` · `/up` · `/down` |
 | `ha status\|start\|onboard\|token\|scripts\|mcp\|run` | `GET /rapi/ha`, `POST /rapi/ha/start`, `/token`, `/onboard`, `GET /rapi/ha/scripts`, `POST /rapi/ha/scripts/<name>`, `GET /rapi/ha/mcp` |
 | `docs` | `GET /api/guides`, `GET /api/openapi.json`, `GET /rapi/openapi.json`, this file |
 

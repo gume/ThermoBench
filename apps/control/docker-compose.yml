@@ -1,8 +1,8 @@
-# Module: example control logic. Enable with TB_MODULES="control".
+# App: example control logic. Deploy with `bin/tbctl deploy control`.
 # A demo thermostat that drives the boiler setpoint via the simulator REST API.
 services:
   control:
-    build: ./modules/control
+    build: ./apps/control
     image: thermobench/control:latest
     container_name: thermobench-control
     profiles: ["control"]

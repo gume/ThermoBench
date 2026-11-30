@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-CONTROLLER = (Path(__file__).resolve().parents[1] / "controllers" / "heatpumpsn"
+CONTROLLER = (Path(__file__).resolve().parents[1] / "apps" / "heatpumpsn"
               / "controller.py")
 
 

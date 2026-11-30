@@ -1,72 +1,123 @@
 #!/bin/sh
-# ThermoBench one-line installer for the headless target host.
-#
-# Usage — create a dedicated folder on the target, cd into it, then:
+# ThermoBench minimal runtime installer for a headless host.
 #
 #   mkdir -p /opt/thermobench && cd /opt/thermobench
 #   curl -sL https://raw.githubusercontent.com/gume/ThermoBench/main/install.sh | sh
 #
-# The service is installed into the ACTUAL folder the installer runs from
-# ($PWD), or $TB_HOME if set. It refuses to install into the user home root.
-# Everything stays inside that folder; nothing is installed on the host OS:
-# with docker present the simulator and modules run as containers, otherwise a
-# python virtualenv inside the folder is used.
+# This installs ONLY the runtime agent — the management API that everything else
+# goes through. It is deliberately small: no app source, no simulator, no Home
+# Assistant, no git. After it finishes you deploy what you need through the API:
 #
-# Env overrides: TB_HOME, TB_REPO, TB_BRANCH, TB_PORT, TB_RUNTIME_PORT, TB_MODULES, TB_MODE.
+#   curl -X POST localhost:8091/rapi/deploy                      # the default apps
+#   curl -X POST localhost:8091/rapi/deploy -d '{"apps":["simulator","mqtt","heatpumpsn"]}'
+#
+# Requirements: docker with the compose plugin, reachable by this user. There is
+# no python/venv fallback — the isolation has to come from containers. Everything
+# lives inside the folder this script runs from (the actual folder, never $HOME);
+# nothing is installed on the host OS.
+#
+# Env overrides: TB_REPO, TB_BRANCH, TB_RUNTIME_PORT, TB_APPS. TB_HOME is always
+# the folder the script runs from.
 set -eu
 
-TB_HOME="${TB_HOME:-$PWD}"
-TB_REPO="${TB_REPO:-https://github.com/gume/ThermoBench.git}"
+TB_HOME="$PWD"
+TB_REPO="${TB_REPO:-https://github.com/gume/ThermoBench}"
 TB_BRANCH="${TB_BRANCH:-main}"
+TB_RUNTIME_PORT="${TB_RUNTIME_PORT:-8091}"
+TB_APPS="${TB_APPS:-simulator}"
 
-# refuse the user home root as the service folder
+log() { printf '[install] %s\n' "$*"; }
+die() { printf '[install] ERROR: %s\n' "$*" >&2; exit 1; }
+
+# ---- 1. the service folder ------------------------------------------------------
 if [ "$(cd "$TB_HOME" 2>/dev/null && pwd -P || echo "$TB_HOME")" = "$(cd "$HOME" && pwd -P)" ]; then
-  echo "[install] refusing to install into the user home root ($HOME)." >&2
-  echo "[install] cd to a dedicated folder first (e.g. mkdir -p /opt/thermobench && cd /opt/thermobench) or set TB_HOME." >&2
-  exit 1
+  die "refusing to install into the user home root ($HOME); cd to a dedicated folder first"
 fi
-
-echo "[install] service folder: $TB_HOME"
 mkdir -p "$TB_HOME"
-
-if [ -d "$TB_HOME/.git" ]; then
-  echo "[install] refreshing existing clone ($TB_BRANCH)"
-  git -C "$TB_HOME" fetch origin "$TB_BRANCH"
-  git -C "$TB_HOME" checkout "$TB_BRANCH"
-  git -C "$TB_HOME" reset --hard "origin/$TB_BRANCH"
-else
-  # fetch into a temp dir, then merge into $TB_HOME (which may already contain
-  # files such as this install.sh)
-  tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' EXIT
-  if command -v git >/dev/null 2>&1; then
-    echo "[install] cloning $TB_REPO (branch $TB_BRANCH)"
-    git clone --depth 1 --branch "$TB_BRANCH" "$TB_REPO" "$tmp/src"
-    cp -a "$tmp/src/." "$TB_HOME/"
-  else
-    echo "[install] git not found; downloading source tarball"
-    curl -sL "$TB_REPO/archive/refs/heads/$TB_BRANCH.tar.gz" | tar xz -C "$tmp" --strip-components=1
-    cp -a "$tmp/." "$TB_HOME/"
-  fi
-fi
-
 cd "$TB_HOME"
+log "service folder: $TB_HOME"
+
+# ---- 2. docker is mandatory -----------------------------------------------------
+command -v docker >/dev/null 2>&1 || die "docker is required and was not found in PATH"
+docker info >/dev/null 2>&1 || die "the docker daemon is not reachable by $(id -un) (group 'docker'?)"
+docker compose version >/dev/null 2>&1 || die "the docker compose plugin is required (docker compose version)"
+log "docker: $(docker version --format '{{.Server.Version}}' 2>/dev/null || echo present), compose plugin ok"
+
+# ---- 3. fetch the runtime only --------------------------------------------------
+# The repository is the distribution channel: the tarball carries the agent, the
+# manager script and the compose file for this one container. App sources stay
+# out of the folder until you deploy them.
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+url="$TB_REPO/archive/refs/heads/$TB_BRANCH.tar.gz"
+log "downloading $url"
+if ! curl -fsSL "$url" -o "$tmp/src.tar.gz"; then
+  die "cannot download $url (check TB_REPO/TB_BRANCH and network access)"
+fi
+tar xzf "$tmp/src.tar.gz" -C "$tmp"
+src="$(find "$tmp" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+[ -d "$src/runtime" ] || die "unexpected archive layout (no runtime/ in $src)"
+
+install_path() {
+  dest="$TB_HOME/$1"
+  if [ -e "$dest" ]; then
+    log "keeping existing $1"
+  else
+    mkdir -p "$(dirname "$dest")"
+    cp -a "$src/$1" "$dest"
+    log "installed $1"
+  fi
+}
+install_path runtime
+install_path bin
+install_path docker-compose.runtime.yml
+install_path docs
+install_path config/tb.env.example
 
 if [ ! -f config/tb.env ]; then
-  cp config/tb.env.example config/tb.env
-  echo "[install] created config/tb.env from example (edit TB_PORT/TB_RUNTIME_PORT/TB_MODULES as needed)"
+  cat > config/tb.env <<EOF
+# ThermoBench config on this host (git-ignored, created by install.sh).
+# Empty TB_RUNTIME_URL = local mode: this machine runs the stack.
+: "\${TB_RUNTIME_URL:=}"
+: "\${TB_PORT:=8081}"
+: "\${TB_RUNTIME_PORT:=$TB_RUNTIME_PORT}"
+# absolute path of this folder on the host: the agent container mounts it under the
+# same name, so compose builds the apps from paths the docker CLI can read
+TB_HOST_DIR="$TB_HOME"
+# apps deployed by \`POST /rapi/deploy\` with no body:
+TB_APPS="$TB_APPS"
+EOF
+  log "created config/tb.env (edit ports/apps there)"
+fi
+chmod +x bin/tbctl 2>/dev/null || true
+
+# ---- 4. start the agent ---------------------------------------------------------
+log "starting the runtime agent (its own compose project: thermobench-runtime)"
+TB_HOST_DIR="$TB_HOME" TB_RUNTIME_PORT="$TB_RUNTIME_PORT" TB_APPS="$TB_APPS" \
+  docker compose -f docker-compose.runtime.yml up -d --build
+
+# ---- 5. wait for it -------------------------------------------------------------
+i=0
+while [ "$i" -lt 60 ]; do
+  if curl -fsS "http://localhost:$TB_RUNTIME_PORT/rapi/health" >/dev/null 2>&1; then
+    break
+  fi
+  i=$((i + 1))
+  sleep 2
+done
+if ! curl -fsS "http://localhost:$TB_RUNTIME_PORT/rapi/health" >/dev/null 2>&1; then
+  die "the agent did not answer on port $TB_RUNTIME_PORT; check: docker logs thermobench-runtime"
 fi
 
-bin/tbctl install
-bin/tbctl up
-
-echo "[install] done."
-echo "[install] dashboard/API:   http://<this-host>:${TB_PORT:-8081}/  (TB_PORT in config/tb.env)"
-echo "[install] runtime API:     http://<this-host>:${TB_RUNTIME_PORT:-8091}/rapi/health"
-echo "[install] if a port is already in use on this host (check: ss -tln), change it in config/tb.env and re-run: bin/tbctl restart"
-echo "[install] from your dev machine, open your own tunnel to the two ports:"
-echo "[install]   ssh -N -L ${TB_PORT:-8081}:localhost:${TB_PORT:-8081} -L ${TB_RUNTIME_PORT:-8091}:localhost:${TB_RUNTIME_PORT:-8091} <host>"
-echo "[install]   echo 'TB_RUNTIME_URL=http://localhost:${TB_RUNTIME_PORT:-8091}' >> <repo>/config/tb.env  # remote mode"
-echo "[install]   bin/tbctl status | push-api | test | rapi logs?service=simulator | shot out.png"
-echo "[install] everything else is one HTTP call on the runtime API; no ssh needed from there on"
-echo "[install] manage locally here: cd $TB_HOME && bin/tbctl {status|logs|restart|down|start|refresh}"
+echo
+curl -fsS "http://localhost:$TB_RUNTIME_PORT/rapi/health" | tr -d '\n' | cut -c1-400
+echo
+log "done. The runtime is up; nothing else is installed yet."
+echo "[install] runtime API:  http://<this-host>:$TB_RUNTIME_PORT/rapi/health   (Swagger: /rapi/docs)"
+echo "[install] deploy apps:  curl -X POST localhost:$TB_RUNTIME_PORT/rapi/deploy"
+echo "[install]               bin/tbctl deploy            # simulator only (the default)"
+echo "[install]               bin/tbctl deploy mqtt heatpumpsn homeassistant"
+echo "[install] from your dev machine, open your own tunnel to the ports and run:"
+echo "[install]   ssh -N -L 8081:localhost:8081 -L $TB_RUNTIME_PORT:localhost:$TB_RUNTIME_PORT <host>"
+echo "[install]   echo 'TB_RUNTIME_URL=http://localhost:$TB_RUNTIME_PORT' >> <repo>/config/tb.env"
+echo "[install]   bin/tbctl deploy && bin/tbctl status"

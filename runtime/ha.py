@@ -1,6 +1,6 @@
-"""Home Assistant module support for the runtime agent.
+"""Home Assistant app support for the runtime agent.
 
-The module (``modules/homeassistant``) runs two containers:
+The app (``apps/homeassistant``) runs two containers:
 
   homeassistant   ghcr.io/home-assistant/home-assistant:stable, config in
                   ``volumes/homeassistant`` inside the service folder
@@ -38,7 +38,7 @@ DEFAULT_TOKEN_NAME = "ThermoBench runtime"
 
 # The MCP server integration (mcp_server) exposes Home Assistant over the Model
 # Context Protocol: `POST /api/mcp` speaks streamable HTTP, `/mcp_server/sse` the older
-# SSE transport. Both need an admin token, which is why the module mints one.
+# SSE transport. Both need an admin token, which is why the app mints one.
 MCP_TOKEN_NAME = "ThermoBench MCP"
 MCP_PATH = "/api/mcp"
 MCP_PROTOCOL = "2025-06-18"
@@ -56,10 +56,10 @@ HEATPUMPSN_BLUEPRINT_URL = (
 HEATPUMPSN_BLUEPRINT_REL = "blueprints/automation/heatpumpsn/heating_keepalive.yaml"
 
 LANDING = """
-ThermoBench Home Assistant module
+ThermoBench Home Assistant app
 
-  GET  /rapi/ha                    module + Home Assistant status
-  POST /rapi/ha/start              start the module containers
+  GET  /rapi/ha                    app + Home Assistant status
+  POST /rapi/ha/start              deploy + start the app containers
   POST /rapi/ha/onboard            create the owner user and a long-lived token
   POST /rapi/ha/token              adopt an existing long-lived token
   GET  /rapi/ha/scripts            the integration scripts
@@ -161,9 +161,9 @@ class HaManager:
         self._http = http or _urlopen_json
         self._log = log or (lambda msg: None)
         self._fetch = fetch or self._http_fetch
-        # start the module containers (agent passes its compose driver)
+        # deploy/start the app containers (agent passes its compose driver)
         self._stack_up = stack_up
-        # run a command inside a module container: (service, argv) -> (rc, out)
+        # run a command inside an app container: (service, argv) -> (rc, out)
         self._exec_in = exec_in
         self._state = self._load()
 
@@ -259,7 +259,7 @@ class HaManager:
         name = name or "ThermoBench"
         if not self.wait_ready(timeout=wait):
             raise HaError(
-                f"Home Assistant is not reachable at {self.url}; start the module first "
+                f"Home Assistant is not reachable at {self.url}; deploy the app first "
                 "(POST /rapi/ha/start) and check the container logs")
         steps = self.onboarding_steps()
         created = False
@@ -351,10 +351,11 @@ class HaManager:
             if payload and payload.get("token"):
                 return payload["token"]
             detail = str((payload or {}).get("error") or (out or "").strip()[-400:])
-            if "already exists" in detail and client_name == DEFAULT_TOKEN_NAME:
-                # Home Assistant keeps one refresh token per client name. Rather than
-                # deleting the old one (which the user may still be using), name this
-                # one after the moment it was created.
+            # Home Assistant keeps one refresh token per client name and refuses a
+            # second one; the refusal arrives as a bare "unknown_error" (the real
+            # reason is only in the HA log). Retry once under a unique name, which
+            # also covers the case where the settings of an earlier install are gone.
+            if client_name == DEFAULT_TOKEN_NAME:
                 stamped = f"{DEFAULT_TOKEN_NAME} {time.strftime('%Y-%m-%d %H:%M:%S')}"
                 return self.create_long_lived_token(access_token, lifespan, stamped)
             raise HaError(f"creating a long-lived token failed (returncode {rc}): {detail}")
@@ -367,7 +368,7 @@ class HaManager:
             raise HaError(
                 f"creating a long-lived token failed ({status}): {data}. Home Assistant "
                 "only issues them over its websocket API, which the runtime drives "
-                "inside the container; run the module in docker mode, or create a token "
+                "inside the container; deploy the app, or create a token "
                 "in the HA UI and POST it to /rapi/ha/token")
         return data
 
@@ -544,12 +545,12 @@ class HaManager:
             out["token"] = self.token
         return out
 
-    # ---- module lifecycle ----------------------------------------------------
+    # ---- app lifecycle -------------------------------------------------------
     def start(self) -> dict:
-        """Start the module containers (through the agent's compose driver)."""
+        """Deploy/start the app containers (through the agent's compose driver)."""
         if self._stack_up is None:
-            raise HaError("this runtime has no compose driver; start the module with "
-                          "bin/tbctl up on the host")
+            raise HaError("this runtime has no compose driver; deploy the app with "
+                          "bin/tbctl app homeassistant deploy on the host")
         out = self._stack_up()
         self.wait_ready(timeout=120)
         return {"started": True, "output": out, **self.status()}

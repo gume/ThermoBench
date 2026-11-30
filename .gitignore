@@ -4,6 +4,7 @@ __pycache__/
 .venv/
 .run/
 config/tb.env
-modules.d/
+apps.d/
 volumes/
 state/
+.cache/

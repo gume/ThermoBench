@@ -35,22 +35,28 @@ curl -sL https://raw.githubusercontent.com/gume/ThermoBench/main/install.sh | sh
 ```
 
 (Use any folder you like, e.g. `/srv/thermobench`. If it is not writable without
-root, prefix with `sudo`. To override explicitly: `TB_HOME=/some/folder curl ... | sh`.)
+root, prefix with `sudo`. The folder is always the one the installer runs in —
+there is no option to point it somewhere else, which is why you `cd` first.)
 
-What it does:
+It is deliberately small. What it does:
 
-1. clones the repo into that service folder,
-2. creates `config/tb.env` from the example (edit if you want other ports/modules),
-3. `bin/tbctl install` — builds the docker images (simulator + runtime agent),
-4. `bin/tbctl up` — starts the stack:
-   - simulator (dashboard + REST API) published on host port **8081** (`TB_PORT`),
-   - runtime agent (`/rapi/*` management API) on host port **8091** (`TB_RUNTIME_PORT`).
+1. **checks docker** — the daemon must be reachable and the compose plugin present.
+   There is no python/venv fallback: the isolation comes from containers, so the
+   installer stops here instead of improvising;
+2. downloads the repository tarball and copies **only** what the agent needs into
+   the folder: `runtime/`, `bin/tbctl`, `docker-compose.runtime.yml` and `docs/`.
+   No simulator, no app source, no git;
+3. creates `config/tb.env`: `TB_HOST_DIR` (the absolute path of this folder —
+   the agent mounts it under the same name so `docker compose build` can read the
+   sources), the ports and `TB_APPS` (edit them there);
+4. starts the agent — its own compose project, `thermobench-runtime`:
+   - runtime API (`/rapi/*`) on host port **8091** (`TB_RUNTIME_PORT`).
 
-If the host has no docker, `tbctl` automatically falls back to a python virtualenv
-inside the same folder — still nothing installed on the host OS.
+Nothing else runs yet. The simulator and the other apps are deployed through that
+API in §5, so the host only ever carries what you asked for.
 
-> This is the only step that happens on the target with a shell. From then on the
-> runtime API is the whole interface — the tools never need ssh.
+> This is the only step that needs a shell on the target. From then on the runtime
+> API is the whole interface — the tools never need ssh.
 
 > If a default port is taken on the target, set `TB_PORT` / `TB_RUNTIME_PORT` in
 > `<service-folder>/config/tb.env` and run `bin/tbctl restart` there.
@@ -60,6 +66,9 @@ inside the same folder — still nothing installed on the host OS.
 ```bash
 ssh -N -L 8081:localhost:8081 -L 8091:localhost:8091 user@<target-ip>
 ```
+
+Port 8081 only answers once the simulator app is deployed (§5); the runtime API on
+8091 is there from the start.
 
 You create this tunnel yourself; tbctl does not. The runtime API is
 unauthenticated, so keep the tunnel bound to localhost and never publish the agent
@@ -84,9 +93,18 @@ bin/tbctl push-api
 ```
 
 This tars the repo (excluding `.git`, `.venv`, runtime state) and POSTs it over
-HTTP through the tunnel to `/rapi/upload-tar`, which extracts it into the service
-folder on the target, then restarts the stack. Watch the response:
-`{"files_written": 80, "ok": true}`.
+HTTP through the tunnel to `/rapi/upload-tar?mirror=...`, which extracts it into
+the service folder on the target, deletes the files that exist only there inside
+the mirrored directories, then restarts the stack. Watch the response:
+`{"files_written": 80, "files_removed": [], "ok": true}`. Files deleted on your
+side disappear on the target too, so a stale module cannot keep running.
+
+Only `runtime/` needs more: it is a running process, so
+
+```bash
+bin/tbctl push-api --restart-agent     # push, restart the stack and the agent
+bin/tbctl restart-agent                # just bounce the agent
+```
 
 That is the only way code travels. The one alternative is git, if the target has a
 clone of its own:
@@ -131,33 +149,40 @@ Things to try on the dashboard / API:
 - read internal params: `GET /api/components/living/params`; change one:
   `PUT /api/components/living/params/ua_w_per_k {"value": 40}`.
 
-## 5. Enable extra containers (modules) selectively
+## 5. Deploy the apps you need
 
-On the target, edit `<service-folder>/config/tb.env`:
-
-```bash
-TB_MODULES="mqtt control screenshot"     # add homeassistant if wanted
-```
-
-then restart the stack (through the tunnel):
+The installer only puts the runtime agent on the host. Everything else is an app
+you deploy through that same API — the simulator first, then whatever you need:
 
 ```bash
-curl -s -X POST http://localhost:8091/rapi/restart
-bin/tbctl rapi status                    # see the containers
+bin/tbctl deploy                      # the default set: simulator
+bin/tbctl deploy mqtt heatpumpsn      # a broker and the HeatpumpsN controller
+bin/tbctl deploy homeassistant        # Home Assistant + its bridge (mqtt comes along)
+bin/tbctl apps                        # what exists, what is deployed, what runs
+bin/tbctl logs simulator 50           # container logs
 ```
 
-- **mqtt**: our mosquitto broker on host port **1884** (`TB_MQTT_PORT`; 1883 is often
-  taken). The simulator publishes `thermobench/demo_house/sensors/<comp>/<sensor>`
+Deploying fetches the app's source from GitHub into the service folder, builds its
+image and starts it. Same thing with `curl`:
+
+```bash
+curl -s -X POST http://localhost:8091/rapi/deploy \
+     -H 'Content-Type: application/json' -d '{"apps": ["simulator", "mqtt"]}'
+curl -s http://localhost:8091/rapi/apps | jq '.deployed'
+```
+
+Which apps and how they lean on each other: [APPS.md](APPS.md).
+
+- **`mqtt`**: our mosquitto broker on host port **1884** (`TB_MQTT_PORT`; 1883 is
+  often taken). The simulator publishes `thermobench/demo_house/sensors/<comp>/<sensor>`
   every tick and accepts `thermobench/demo_house/control/<comp>/<ctrl>/set`. Try:
   `mosquitto_sub -h <target-ip> -p 1884 -t 'thermobench/demo_house/sensors/#' -v`
-  - If the target already runs an MQTT broker on the host (yours listens on 1883),
-    skip this module and instead set `TB_MQTT_HOST=172.17.0.1` in `config/tb.env`
-    (docker bridge gateway = the host) — the simulator then uses the host's broker.
-- **control**: demo thermostat — watches `living.temperature` and drives the boiler
-  setpoint via the REST API.
-- **screenshot**: enables screenshots (next step).
-- **homeassistant**: our HA on host port **8124** (`TB_HA_PORT`; 8123 is often taken
-  by a host-level HA — if yours already runs there, skip this module and use that one).
+  - If the target already runs an MQTT broker on the host, skip this app and set
+    `TB_MQTT_HOST=172.17.0.1` in `config/tb.env` (docker bridge gateway = the host) —
+    the simulator then uses the host's broker.
+- **`screenshot`**: enables `bin/tbctl shot` (next step).
+- **`homeassistant`**: Home Assistant on host port **8124** (`TB_HA_PORT`; 8123 is
+  often taken by a host-level HA — if yours already runs there, skip this app).
 
 ## 6. Debug info, files and screenshots via the runtime API
 
@@ -167,7 +192,7 @@ bin/tbctl rapi "logs?service=simulator&tail=100"        # container logs
 bin/tbctl rapi "files?path="                           # list service folder
 bin/tbctl rapi "files?path=scenarios"
 bin/tbctl rapi "file?path=scenarios/demo_house.yaml"    # read a file
-bin/tbctl rapi "file?path=.run/simulator.log&download=1" -o sim.log   # download
+bin/tbctl rapi "file?path=state/apps.json"              # deployed app set
 curl -s -X DELETE "http://localhost:8091/rapi/file?path=scenarios/scratch.yaml"   # delete
 curl -s -X POST http://localhost:8091/rapi/exec \
   -H 'Content-Type: application/json' \
@@ -229,7 +254,7 @@ curl -s -X POST http://localhost:8081/api/components/boiler1/controls/setpoint \
 
 More: [API.md](API.md) (the workflow as curl calls), [SCENARIO.md](SCENARIO.md) (the file
 format), [SIMULATION.md](SIMULATION.md) (start/stop/speed/history) and
-[MODULES.md](MODULES.md) (the container layer). The full index is
+[APPS.md](APPS.md) (what runs where). The full index is
 [docs/README.md](README.md).
 
 ## 9. Run a controller pod against the simulation
@@ -239,7 +264,7 @@ It needs the `mqtt` and `controllers` modules and the three-circuit scenario:
 
 ```bash
 # on the target host, in the service folder: enable the modules once
-printf 'TB_MODULES="mqtt controllers"\nTB_SCENARIO=scenarios/heatpumpsn_house.yaml\n' \
+bin/tbctl deploy simulator mqtt heatpumpsn
   >> config/tb.env
 bin/tbctl install && bin/tbctl up          # builds mosquitto + the controller image
 
@@ -247,7 +272,7 @@ bin/tbctl install && bin/tbctl up          # builds mosquitto + the controller i
 curl -s -X POST "http://localhost:8081/api/scenario?run=1&save=1" \
      -H 'Content-Type: text/yaml' --data-binary @scenarios/heatpumpsn_house.yaml | jq .name
 bin/tbctl controllers                      # heatpumpsn: local, stopped
-bin/tbctl ctl heatpumpsn up
+bin/tbctl app heatpumpsn up
 bin/tbctl rapi "logs?service=heatpumpsn&tail=20"
 curl -s http://localhost:8081/api/sensors | jq '.sensors | with_entries(select(
        .key | test("burner_on|mixer1.position|mixer1.supply_temp|bathroom.temperature")))'
@@ -263,7 +288,7 @@ simulated sensor and control into an HA entity.
 
 ```bash
 # on the target: enable the module (mqtt is needed for the bridge and discovery)
-#   TB_MODULES="mqtt homeassistant controllers screenshot"
+#   bin/tbctl deploy mqtt heatpumpsn homeassistant screenshot
 #   TB_HA_PORT=8124
 bin/tbctl up                                # pulls the latest HA image, starts the bridge
 
@@ -319,7 +344,7 @@ sudo, themes, `/local/` files, pinning the image:
 ## 11. Stop / clean up
 
 ```bash
-bin/tbctl ctl heatpumpsn down                        # stop the controller first (optional)
+bin/tbctl app heatpumpsn down                        # stop the controller first (optional)
 curl -s -X POST http://localhost:8091/rapi/down      # stop the services (agent keeps running)
 curl -s -X POST "http://localhost:8091/rapi/down?all=1"   # tear down everything, incl. the agent
 # start again later:

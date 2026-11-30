@@ -5,10 +5,11 @@ A home heating/cooling simulator for testing and demoing your own house setup.
 - **L1 — simulation core** (`thermobench/`): a tick-based engine running a scenario of
   connected components (boiler, pump, three-way mixer, radiators, floor heating, AC
   unit, rooms). Web dashboard + REST API + optional MQTT.
-- **L0 — runtime environment** (`Dockerfile`, `docker-compose.yml`, `install.sh`,
-  `bin/tbctl`, `runtime/`, `modules/`): installable on a headless host with one
-  `curl | sh` command, containerized (docker) or virtualenv fallback, everything
-  confined to one service folder, manageable from your dev machine through a tunnel.
+- **L0 — runtime environment** (`install.sh`, `runtime/`, `bin/tbctl`, `apps/`): a
+  minimal agent container on a headless host (one `curl | sh` command, docker only,
+  no python on the host), everything confined to one service folder. The agent
+  deploys the *apps* — simulator, MQTT, HeatpumpsN, Home Assistant, screenshots —
+  through its own HTTP API, which your dev machine reaches through a tunnel.
 
 Repo: https://github.com/gume/ThermoBench
 
@@ -26,7 +27,7 @@ New here? Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
  │  push-api    HTTP tar    │                │  │ /rapi/*     │  │  REST + MQTT)│  │
  │  rapi/shot/test ◄────────┤ ── 8081 ◄────► │  └─────────────┘  └──────┬───────┘  │
  │  api (simulator REST)    │                │        docker.sock ▲         │       │
- │  git push (optional)     │                │  modules (profiles): mqtt,   │       │
+ │  git push (optional)     │                │  apps (profiles): mqtt,      │       │
  └──────────────────────────┘                │  control, homeassistant,     │       │
                                              │  screenshot ◄────────────────┘       │
                                              └──────────────────────────────────────┘
@@ -45,7 +46,7 @@ containers; without docker, `bin/tbctl` uses a python virtualenv inside the fold
 ```
 ├── install.sh                 # one-line installer for the target host (curl | sh)
 ├── Dockerfile                 # simulator image (python + deps, tests included)
-├── docker-compose.yml         # simulator + runtime agent services
+├── docker-compose.yml         # the app stack (provided by the simulator app)
 ├── docker-entrypoint.sh       # container entrypoint (env-configured)
 ├── bin/tbctl                  # runtime manager (local + remote + tunnel workflows)
 ├── bin/api-smoke.sh           # end-to-end health check of both APIs (curl + jq only)
@@ -61,35 +62,37 @@ containers; without docker, `bin/tbctl` uses a python virtualenv inside the fold
 │   ├── cli.py                 #   headless runner
 │   ├── components/            #   boiler, pump, mixer, radiator, floor, ac, room
 │   └── static/                #   web dashboard (index.html, app.js, style.css)
-├── runtime/                   # L0 runtime agent (management/debug API, /rapi/*)
-├── controllers/               # controller pods (external brains), optional
-│   └── heatpumpsn/            #   ESP32 firmware emulation over MQTT
-├── modules/                   # optional containers, enabled selectively via profiles
+├── runtime/                   # L0 runtime agent (management/deploy API, /rapi/*)
+├── docker-compose.runtime.yml # the agent's own compose project (install.sh)
+├── apps/                      # deployable apps: folder + app.json (+ compose fragment)
+│   ├── simulator/             #   the core app's manifest (code lives at the root)
 │   ├── mqtt/                  #   eclipse-mosquitto broker
+│   ├── heatpumpsn/            #   ESP32 controller emulation
+│   ├── homeassistant/         #   Home Assistant + the MQTT bridge
 │   ├── control/               #   demo thermostat driving the boiler via REST
-│   ├── homeassistant/         #   Home Assistant
 │   └── screenshot/            #   headless-chromium screenshot service
 ├── scenarios/
 │   ├── demo_house.yaml        #   two-room demo, all controls on the dashboard
 │   └── heatpumpsn_house.yaml  #   three circuits driven by the HeatpumpsN pod
 ├── tests/                     # pytest suite (runs on the remote host, see below)
-└── docs/                      # GETTING_STARTED, SCENARIO, CONTROLLERS, API
+└── docs/                      # GETTING_STARTED, SCENARIO, APPS, CONTROLLERS, API
 ```
 
-## Quick start (local, dev machine)
-
-With `TB_RUNTIME_URL` unset (the default) `tbctl` manages the machine it runs on:
+## Quick start (on a host with docker)
 
 ```bash
-git clone https://github.com/gume/ThermoBench.git && cd ThermoBench
-bin/tbctl install          # docker if available, otherwise .venv inside this folder
-bin/tbctl up               # simulator on :8081, runtime API on :8091 (check free ports first: ss -tln)
+mkdir -p /opt/thermobench && cd /opt/thermobench
+curl -sL https://raw.githubusercontent.com/gume/ThermoBench/main/install.sh | sh
+#   -> checks docker, installs the runtime agent only, API on :8091
+bin/tbctl deploy          # fetch + build + start the default app set (simulator)
 # dashboard: http://localhost:8081/    API: http://localhost:8081/api/status
-bin/tbctl stop             # `down` and `stop` are the same command
+bin/tbctl apps            # what is available, what is deployed, what runs
+bin/tbctl stop            # down/stop: stop the apps, the agent keeps running
 ```
 
-Set `TB_RUNTIME_URL=http://localhost:8091` in `config/tb.env` and the same commands
-target a remote stack through your tunnel instead.
+From another machine: point `TB_RUNTIME_URL` at your tunnel
+(`TB_RUNTIME_URL=http://localhost:8091 bin/tbctl deploy`) — `bin/tbctl` never runs
+docker itself, it only calls the API.
 
 Headless run without the web server:
 
@@ -108,8 +111,8 @@ In short:
 #    refuses the home root ~):
 mkdir -p /opt/thermobench && cd /opt/thermobench
 curl -sL https://raw.githubusercontent.com/gume/ThermoBench/main/install.sh | sh
-#    -> clones into /opt/thermobench, builds images, starts simulator (:8081) +
-#       runtime agent (:8091)
+#    -> checks docker, copies only runtime/ + bin/tbctl + docs/, starts the agent
+#       (:8091). Nothing else: no simulator, no git, no python on the host
 #    -> if a default port is taken there, set TB_PORT/TB_RUNTIME_PORT in
 #       /opt/thermobench/config/tb.env and run: bin/tbctl restart
 
@@ -120,7 +123,8 @@ ssh -N -L 8081:localhost:8081 -L 8091:localhost:8091 user@<remote-ip>
 # 3. on the dev machine, point tbctl at that tunnel — this is the only channel
 #    it ever uses (no ssh, no rsync):
 echo 'TB_RUNTIME_URL=http://localhost:8091' >> config/tb.env
-bin/tbctl status                      # remote mode: one HTTP request
+bin/tbctl deploy                      # fetch + build + start the simulator app
+bin/tbctl apps                        # what is deployed, what runs
 curl -s http://localhost:8081/api/status
 ```
 
@@ -132,7 +136,7 @@ Code transfer to the remote (none of these install anything on either host):
 | method | command | notes |
 |---|---|---|
 | HTTP push through the tunnel (default workflow) | `bin/tbctl push-api` | tar.gz → `POST /rapi/upload-tar`, then restarts the stack. No git, no ssh needed |
-| git (optional) | `git push` then `POST /rapi/refresh` | the target does `git pull` + restart on its own clone |
+| update from GitHub (remote is not a clone: the agent downloads the tarball) | `bin/tbctl refresh` | re-fetch app sources → rebuild → restart |
 
 There is no ssh/rsync path: the runtime API is the only channel between the dev
 machine and the target.
@@ -250,7 +254,7 @@ folder (path traversal is rejected with 403).
 | `GET /rapi/health` | agent info, mode, service folder |
 | `GET /rapi/status` | stack containers/processes + live simulator `/api/status` |
 | `GET /rapi/logs?service=&tail=` | logs of a service (default simulator) |
-| `POST /rapi/install` | build the docker images (or create the `.venv`); run it before `up` when a new module or dependency appeared |
+| `POST /rapi/install` | build the docker images of the deployed apps; run it before `up` when an app or a dependency appeared |
 | `POST /rapi/up` `·` `/rapi/down` `·` `/rapi/restart` | manage the stack: `down` stops the services but keeps the agent alive (`?all=1` tears down everything), `restart` recreates the services with current code/config (the agent excludes its own container) |
 | `POST /rapi/exec` `{"service","cmd"}` | run a debug command inside a container |
 | `POST /rapi/test?args=-q` | **run the pytest suite on the remote host** (inside the simulator container) |
@@ -259,12 +263,14 @@ folder (path traversal is rejected with 403).
 | `GET /rapi/file?path=&download=1` | read / download a file |
 | `DELETE /rapi/file?path=` | delete a file inside the service folder (counterpart of `upload`) |
 | `POST /rapi/upload?path=` | write one file (raw body) |
-| `POST /rapi/upload-tar` | extract a tar/tar.gz of the code into the service folder (used by `tbctl push-api`) |
+| `POST /rapi/upload-tar` | extract a tar/tar.gz of the code into the service folder; `?mirror=a,b` also deletes files of those directories that the archive lacks (used by `tbctl push-api`) |
+| `POST /rapi/restart-agent` | bounce the agent container itself (after pushing `runtime/`); answers 202, then the caller polls `/rapi/health` |
 | `GET /rapi/screenshot?url=&full=1` | screenshot of a page (needs the `screenshot` module); PNG also saved under `volumes/shots/` |
-| `GET /rapi/controllers` | controller pods (local containers + registered remote ones) |
-| `POST /rapi/controllers/<name>/up` `·` `/down` | start/stop one controller container |
-| `POST /rapi/controllers/register` | register/heartbeat an external controller (TTL 120 s) |
-| `POST /rapi/controllers/<name>/unregister` | drop it from the registry |
+| `GET /rapi/apps` | available apps, deployed apps, container state, external registry |
+| `POST /rapi/deploy` | deploy a set of apps (`{"apps": [...]}`, default `TB_APPS`) |
+| `POST /rapi/apps/<name>/deploy` `·` `/up` `·` `/down` | fetch+build+start, start, stop one app |
+| `POST /rapi/apps/register` | register/heartbeat an app running elsewhere (TTL 120 s) |
+| `POST /rapi/apps/<name>/unregister` | drop it from the registry |
 | `GET /rapi/ha` | Home Assistant module status (`?reveal=1` includes the token) |
 | `POST /rapi/ha/start` | start the module containers (HA, the bridge, the broker) |
 | `POST /rapi/ha/onboard` | create the HA owner user + a long-lived token, store it in `state/homeassistant.json` |
@@ -275,7 +281,7 @@ folder (path traversal is rejected with 403).
 
 Dev-side shortcuts (all HTTP through your tunnel): `bin/tbctl rapi <path>`,
 `bin/tbctl api <path>`, `bin/tbctl push-api`, `bin/tbctl shot <url> <out.png>`,
-`bin/tbctl test`, `bin/tbctl controllers`, `bin/tbctl ctl <name> up|down`,
+`bin/tbctl test`, `bin/tbctl apps`, `bin/tbctl deploy [app...]`,
 `bin/tbctl ha <action>`, `bin/tbctl docs`.
 
 ## Documentation
@@ -289,9 +295,9 @@ travel with the build:
 | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | install the runtime on a headless host, tunnel in, run the first simulation |
 | [docs/SIMULATION.md](docs/SIMULATION.md) | what starting a simulation means, start/stop/restart, live vs stepped, speed, history, logs |
 | [docs/SCENARIO.md](docs/SCENARIO.md) | scenario file reference: components, ports, parameters, the `mqtt:` mapping, examples |
-| [docs/CONTROLLERS.md](docs/CONTROLLERS.md) | controller pods: lifecycle, starting HeatpumpsN, local vs remote, writing your own |
+| [docs/APPS.md](docs/APPS.md) | apps: what exists, deploy/up/down, ports, volumes, extra repositories, refreshing from GitHub |
+| [docs/CONTROLLERS.md](docs/CONTROLLERS.md) | controllers (apps of kind `controller`): lifecycle, HeatpumpsN, local vs remote, writing your own |
 | [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md) | the Home Assistant module: onboarding and tokens over the API, the MQTT bridge, integration scripts, MCP, **customizing Home Assistant** |
-| [docs/MODULES.md](docs/MODULES.md) | modules: what exists, enabling/disabling, ports, volumes, extra repositories, refreshing from GitHub |
 | [docs/API.md](docs/API.md) | the REST API as a workflow: build a scenario, upload, run, drive it |
 
 The API documents itself, always in sync with the running build:
@@ -316,8 +322,8 @@ and there can be several at once.
 
 ```bash
 bin/tbctl controllers                  # list pods: local containers + registered remotes
-bin/tbctl ctl heatpumpsn up            # start the pod (compose profile "controllers")
-bin/tbctl ctl heatpumpsn down
+bin/tbctl app heatpumpsn up            # start it (compose profile "heatpumpsn")
+bin/tbctl app heatpumpsn down
 ```
 
 The first pod is **HeatpumpsN** ([controllers/heatpumpsn](controllers/heatpumpsn)), an
@@ -331,8 +337,8 @@ the mixer sits **before** the pump. The living room also has an `ac` air unit he
 alongside `rad_living`, with its own thermostat and no link to the controller:
 
 ```bash
-# on the runtime host, with modules "mqtt controllers" enabled:
-TB_MODULES="mqtt controllers" bin/tbctl install && bin/tbctl up
+# on the runtime host: deploy the apps the controller needs
+bin/tbctl deploy simulator mqtt heatpumpsn
 # switch the simulator to the controller-driven scenario
 curl -s -X POST "http://localhost:8081/api/scenario?run=1&save=1" \
      -H 'Content-Type: text/yaml' --data-binary @scenarios/heatpumpsn_house.yaml
@@ -343,7 +349,7 @@ Details, the full topic table and the list of emulated firmware rules:
 
 ## Modules (selective containers)
 
-Enable in `config/tb.env` on the target, e.g. `TB_MODULES="mqtt control screenshot"`,
+Deploy them on the target, e.g. `bin/tbctl deploy mqtt screenshot`,
 then restart (`POST /rapi/restart` or `bin/tbctl restart`).
 
 - **mqtt** — mosquitto broker on host port `TB_MQTT_PORT` (default 1884; 1883 is often
@@ -365,10 +371,11 @@ then restart (`POST /rapi/restart` or `bin/tbctl restart`).
 - **screenshot** — headless chromium service; powers `GET /rapi/screenshot` and
   `bin/tbctl shot`.
 
-Extra modules can be separate git repos: list them in `TB_EXTRA_REPOS`; they are
-cloned into `modules.d/` and enabled by folder name in `TB_MODULES`. Full reference —
-profiles, ports, volumes, writing your own module, refreshing from GitHub:
-[docs/MODULES.md](docs/MODULES.md).
+Extra apps can be separate git repos: list them in `TB_EXTRA_REPOS`; the agent
+searches them when it needs an app source it does not have, and a folder in
+`apps.d/<name>/` behaves like one in `apps/`. Full reference — deploy and lifecycle,
+profiles, ports, volumes, writing your own app, refreshing from GitHub:
+[docs/APPS.md](docs/APPS.md).
 
 ## Running the tests — on the remote host
 
@@ -404,23 +411,23 @@ bin/api-smoke.sh --list     # print the curl calls without running them
 | `TB_PORT` | 8081 | published port of the simulator dashboard/API (8080 is often taken — check `ss -tln` on the target) |
 | `TB_RUNTIME_PORT` | 8091 | published port of the runtime agent (`/rapi/*`) — tunnel this one |
 | `TB_SCENARIO` | `scenarios/demo_house.yaml` | scenario file inside the folder |
-| `TB_MODULES` | empty | space-separated module profiles to launch |
-| `TB_EXTRA_REPOS` | empty | extra module repos (git URLs) cloned into `modules.d/` |
+| `TB_APPS` | `simulator` | apps `POST /rapi/deploy` deploys when the body names none |
+| `TB_EXTRA_REPOS` | empty | extra app repositories searched for `apps/<name>/app.json` |
 | `TB_MQTT_PORT` / `TB_HA_PORT` | 1884 / 8124 | module host ports (host-level services often use 1883/8123) |
 | `TB_MQTT_HOST` | empty | broker for the simulator's MQTT bridge; `172.17.0.1` = the host's own broker |
 | `TB_HA_IMAGE` | `ghcr.io/home-assistant/home-assistant:stable` | pin a Home Assistant release instead of following `stable` |
 | `TZ` | `UTC` | time zone of the Home Assistant container |
 | `TB_AUTOSTART` | `0` | `1` starts the live clock together with the container |
 | `HPN_HA_STUB` / `HPN_FLOOR_SETPOINT` / `HPN_TICK_S` | 1 / 35 / 2 | HeatpumpsN pod: emulate HA keep-alive, floor setpoint, control cycle |
-| `TB_MODE` | auto | `docker` or `venv` runtime mode |
+| `TB_HOST_DIR` | set by `install.sh` | absolute path of the service folder; the agent mounts it under that name too, so `docker compose build` can read the sources |
 | `TB_REPO` | github URL | used by `install.sh` and `refresh` |
 
 ## Safety / confinement
 
 - The service folder is the only place files are read/written (runtime API paths
   are resolved and confined to it; `..` and absolute paths are rejected).
-- Nothing is installed on any host OS: docker images contain the dependencies; the
-  venv fallback keeps everything in `<service folder>/.venv`.
+- Nothing is installed on any host OS: docker images contain every dependency, and
+  a virtualenv is not used at all.
 - The runtime agent manages docker via the mounted `/var/run/docker.sock` (docker
   mode only). Firewall `TB_RUNTIME_PORT` on the target; access it through the
   tunnel from the dev machine.

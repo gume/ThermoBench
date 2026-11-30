@@ -1,0 +1,54 @@
+# ThermoBench runtime: this one container is what install.sh puts on the host.
+#
+# It is its own compose project ("thermobench-runtime"), separate from the app
+# stack ("thermobench"), so taking the stack down never touches it, and it is
+# always running while there is anything to manage.
+#
+#   ./install.sh                 # or, with TB_HOST_DIR set to this folder:
+#                                #   docker compose -f docker-compose.runtime.yml up -d --build
+#   curl -s localhost:8091/rapi/health
+#
+# Everything else (the simulator, MQTT, Home Assistant, HeatpumpsN, screenshots)
+# is an app deployed through the API:
+#
+#   curl -X POST localhost:8091/rapi/deploy -d '{"apps":["simulator"]}'
+name: thermobench-runtime
+
+services:
+  runtime:
+    build:
+      context: .
+      dockerfile: runtime/Dockerfile
+    image: thermobench/runtime:latest
+    container_name: thermobench-runtime
+    restart: unless-stopped
+    ports:
+      - "${TB_RUNTIME_PORT:-8091}:8090"   # host port TB_RUNTIME_PORT -> container 8090
+    volumes:
+      - .:/srv/thermobench                 # the service folder (the agent confines itself to it)
+      # the same folder under its host path. compose runs with the host directory as
+      # project directory (bind sources, build contexts), and the docker CLI inside
+      # this container has to be able to read what it is asked to build.
+      - "${TB_HOST_DIR:?TB_HOST_DIR must be the absolute service folder}:${TB_HOST_DIR}"
+      - /var/run/docker.sock:/var/run/docker.sock   # drive the host docker daemon
+    environment:
+      TB_HOME: /srv/thermobench
+      RUNTIME_PORT: "8090"
+      # apps to deploy on a fresh `POST /rapi/deploy` with no body
+      TB_APPS: ${TB_APPS:-simulator}
+      # where app sources come from when they are not in the service folder yet
+      TB_REPO: ${TB_REPO:-https://github.com/gume/ThermoBench.git}
+      TB_BRANCH: ${TB_BRANCH:-main}
+      TB_PORT: ${TB_PORT:-8081}
+      # default scenario of the simulator app, and the ports of the add-on apps;
+      # the agent passes its own environment on to every compose call
+      TB_SCENARIO: ${TB_SCENARIO:-}
+      TB_MQTT_HOST: ${TB_MQTT_HOST:-}
+      TB_MQTT_PORT: ${TB_MQTT_PORT:-}
+      SIM_URL: http://simulator:8080
+      SHOT_URL: ${SHOT_URL:-http://screenshot:8080/shot}
+      TB_HA_PORT: ${TB_HA_PORT:-8124}
+      HA_URL: ${HA_URL:-http://homeassistant:8123}
+    # run the agent from the mounted service folder so code pushes take effect on
+    # restart without rebuilding this image
+    command: ["python3", "/srv/thermobench/runtime/agent.py"]

@@ -1,12 +1,12 @@
 .git
 .venv
 .run
+.cache
 __pycache__
 *.pyc
 .pytest_cache
 config
-modules
-modules.d
+apps.d
 volumes
 install.sh
 Dockerfile

@@ -89,8 +89,14 @@ callj "scenario schema"             GET "$SIM/api/scenario/schema"   'has("$defs
 call  "guide index"                 GET "$SIM/api/guides"
 text  "one guide (markdown)"        "$SIM/api/guides/README.md" "ThermoBench documentation"
 
+section "apps (tbctl apps / deploy)"
+callj "list apps"                  GET  "$RAPI/rapi/apps" '.deployed'
+call  "deploy the simulator app"   POST "$RAPI/rapi/apps/simulator/deploy?build=0"
+call  "stop it"                    POST "$RAPI/rapi/apps/simulator/down"
+call  "start it again"              POST "$RAPI/rapi/apps/simulator/up"
+
 section "build images (tbctl install)"
-call  "install / venv refresh"      POST "$RAPI/rapi/install"
+call  "build the deployed images"   POST "$RAPI/rapi/install"
 
 section "push code, read it, clean up (tbctl push-api)"
 callj "write one file"              POST "$RAPI/rapi/upload?path=state/api-smoke.txt" \
@@ -166,18 +172,20 @@ else
         -H 'Content-Type: application/json' --data-binary @/tmp/api-smoke-scenario.json
 fi
 
-section "controllers (tbctl controllers / ctl)"
-call  "list pods"                   GET  "$RAPI/rapi/controllers"
-call  "start the HeatpumpsN pod"    POST "$RAPI/rapi/controllers/heatpumpsn/up"
-call  "register an external pod"    POST "$RAPI/rapi/controllers/register" \
+section "external apps (the registry)"
+call  "register an external app"    POST "$RAPI/rapi/apps/register" \
       -H 'Content-Type: application/json' \
-      -d '{"name":"api-smoke","kind":"mqtt","url":"http://10.0.0.9:8080"}'
-call  "unregister it again"         POST "$RAPI/rapi/controllers/api-smoke/unregister"
+      -d '{"name":"api-smoke","kind":"controller","url":"http://10.0.0.9:8080"}'
+callj "it is listed"                GET  "$RAPI/rapi/apps" \
+      '[.external[].name] | index("api-smoke") != null'
+call  "unregister it again"         POST "$RAPI/rapi/apps/api-smoke/unregister"
 
 section "Home Assistant (tbctl ha)"
-call  "module status"               GET  "$RAPI/rapi/ha"
+call  "app status"                  GET  "$RAPI/rapi/ha"
 call  "integration scripts"         GET  "$RAPI/rapi/ha/scripts"
-call  "start the module"            POST "$RAPI/rapi/ha/start"
+call  "deploy/start the app"       POST "$RAPI/rapi/ha/start"
+call  "onboard (idempotent)"         POST "$RAPI/rapi/ha/onboard" \
+        -H 'Content-Type: application/json' -d '{}'
 call  "republish the bridge"        POST "$RAPI/rapi/ha/scripts/bridge"
 callj "MCP endpoint (token hidden)" GET  "$RAPI/rapi/ha/mcp?reveal=0" '.url'
 

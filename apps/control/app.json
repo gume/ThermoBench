@@ -1,0 +1,11 @@
+{
+  "name": "control",
+  "description": "Demo thermostat: reads the room sensor and drives the boiler setpoint over the REST API. An example of app code that talks to the simulator.",
+  "kind": "service",
+  "profile": "control",
+  "compose": "apps/control/docker-compose.yml",
+  "services": ["control"],
+  "files": [],
+  "depends_on": ["simulator"],
+  "default": false
+}

@@ -1,0 +1,12 @@
+{
+  "name": "mqtt",
+  "description": "MQTT broker (eclipse-mosquitto). The simulator publishes sensors and subscribes to control topics through it; controllers and the Home Assistant bridge use it too.",
+  "kind": "service",
+  "profile": "mqtt",
+  "compose": "apps/mqtt/docker-compose.yml",
+  "services": ["mosquitto"],
+  "files": [],
+  "depends_on": [],
+  "default": false,
+  "ports": {"mqtt": 1884}
+}

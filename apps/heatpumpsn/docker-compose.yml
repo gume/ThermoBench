@@ -1,0 +1,25 @@
+# App: HeatpumpsN controller (ESP32 firmware emulation), profile "heatpumpsn".
+# It drives the plant through the simulator's controls and sensors over MQTT,
+# exactly like the real board would.
+#
+#   bin/tbctl deploy heatpumpsn        # deploys mqtt first (depends_on)
+#   docker logs -f thermobench-heatpumpsn
+services:
+  heatpumpsn:
+    build: .
+    image: thermobench/heatpumpsn:latest
+    container_name: thermobench-heatpumpsn
+    profiles: ["heatpumpsn"]
+    restart: unless-stopped
+    # no depends_on on purpose: the broker may be the mqtt app, a host broker or
+    # another machine. The controller retries until it can connect.
+    environment:
+      MQTT_HOST: ${TB_HPN_MQTT_HOST:-mosquitto}
+      MQTT_PORT: "1883"
+      HPN_BASE_TOPIC: heatpumpsn/controller
+      HPN_HA_STUB: ${HPN_HA_STUB:-1}
+      HPN_FLOOR_SETPOINT: ${HPN_FLOOR_SETPOINT:-35}
+      HPN_TICK_S: ${HPN_TICK_S:-2}
+    labels:
+      thermobench.app: "heatpumpsn"
+      thermobench.app.kind: "controller"

@@ -13,7 +13,7 @@ import pytest
 from runtime.ha import HEATPUMPSN_BLUEPRINT_REL, HaError, HaManager
 
 BRIDGE_PY = (Path(__file__).resolve().parents[1]
-             / "modules" / "homeassistant" / "bridge" / "bridge.py")
+             / "apps" / "homeassistant" / "bridge" / "bridge.py")
 
 BLUEPRINT = "blueprint:\n  name: HeatpumpsN heating keep-alive\n  domain: automation\n"
 

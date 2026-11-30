@@ -1,11 +1,21 @@
-# ThermoBench L0 stack. Everything the stack touches lives inside this folder.
+# ThermoBench app stack. This file is provided by the `simulator` app; the other
+# apps add their own fragments under apps/<name>/docker-compose.yml and are
+# started by their compose profile.
 #
-#   docker compose up -d                          # simulator only
-#   docker compose --profile mqtt up -d           # + MQTT broker
-#   TB_MODULES="mqtt control" bin/tbctl up        # via the manager (recommended)
+# Normally you do not touch it: the runtime agent assembles the compose command
+# from the deployed app list in state/apps.json
+#
+#   bin/tbctl deploy                     # deploy the default app set (simulator)
+#   bin/tbctl deploy simulator mqtt      # deploy specific apps
+#   bin/tbctl up | down | restart        # lifecycle of the deployed set
+#
+# Direct use is fine too, e.g.:
+#   docker compose up -d                                  # simulator only
+#   docker compose -f docker-compose.yml \
+#     -f apps/mqtt/docker-compose.yml --profile mqtt up -d
 #
 # Env (config/tb.env or environment):
-#   TB_PORT      host port for the web UI/API (default 8080)
+#   TB_PORT      host port for the web UI/API (default 8081)
 #   TB_SCENARIO  scenario file inside the container (default scenarios/demo_house.yaml)
 name: thermobench
 
@@ -25,70 +35,13 @@ services:
       - ./scenarios:/app/scenarios
       - ./tests:/app/tests:ro
       - ./runtime:/app/runtime:ro
-      - ./controllers:/app/controllers:ro   # controller pods: code + metadata (tests import them)
-      - ./modules:/app/modules:ro           # module scripts (tests import the HA bridge)
-      - ./docs:/app/docs:ro                 # the written guides, served at /api/guides
+      - ./apps:/app/apps:ro          # app sources: controller + HA bridge code (tests import them)
+      - ./docs:/app/docs:ro          # the written guides, served at /api/guides
     environment:
       TB_SCENARIO: ${TB_SCENARIO:-scenarios/demo_house.yaml}
-      TB_MQTT_HOST: ${TB_MQTT_HOST:-}   # set by the mqtt module override
+      TB_MQTT_HOST: ${TB_MQTT_HOST:-}   # set by the mqtt app fragment
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/api/status', timeout=3)"]
       interval: 30s
       timeout: 5s
       retries: 3
-
-  # Runtime agent: management/debug API (code push over HTTP, stack control,
-  # logs, files, screenshots). Reachable on the host at TB_RUNTIME_PORT and
-  # through the dev tunnel as localhost:TB_RUNTIME_PORT.
-  runtime:
-    build:
-      context: .
-      dockerfile: runtime/Dockerfile
-    image: thermobench/runtime:latest
-    container_name: thermobench-runtime
-    restart: unless-stopped
-    ports:
-      - "${TB_RUNTIME_PORT:-8091}:8090"   # host port TB_RUNTIME_PORT -> container 8090
-    volumes:
-      - .:/srv/thermobench                 # the service folder (agent confines itself to it)
-      - /var/run/docker.sock:/var/run/docker.sock   # drive the host docker daemon
-    environment:
-      TB_HOME: /srv/thermobench
-      RUNTIME_PORT: "8090"
-      TB_AGENT_MODE: docker
-      TB_PORT: ${TB_PORT:-8081}
-      TB_SCENARIO: ${TB_SCENARIO:-scenarios/demo_house.yaml}
-      TB_MODULES: ${TB_MODULES:-}
-      SIM_URL: http://simulator:8080
-      SHOT_URL: ${SHOT_URL:-http://screenshot:8080/shot}
-      TB_HA_PORT: ${TB_HA_PORT:-8124}
-      HA_URL: ${HA_URL:-http://homeassistant:8123}
-    # run the agent from the mounted service folder so `push-api` updates take
-    # effect on restart without rebuilding the image
-    command: ["python3", "/srv/thermobench/runtime/agent.py"]
-
-  # ---------------------------------------------------------------------------
-  # Controllers (pods): external brains that drive the plant through the
-  # simulator's controls and sensors. They come and go independently of the
-  # simulator: profile "controllers", managed via /rapi/controllers or
-  # `bin/tbctl controllers`. A pod may also run elsewhere and talk to the same
-  # MQTT broker / REST API instead of being a container here.
-  # ---------------------------------------------------------------------------
-  heatpumpsn:
-    build: ./controllers/heatpumpsn
-    image: thermobench/heatpumpsn:latest
-    container_name: thermobench-heatpumpsn
-    profiles: ["controllers"]
-    restart: unless-stopped
-    # no depends_on: the broker may come from the mqtt module, from the host or from
-    # another machine. The controller retries until it can connect.
-    environment:
-      MQTT_HOST: mosquitto
-      MQTT_PORT: "1883"
-      HPN_BASE_TOPIC: heatpumpsn/controller
-      HPN_HA_STUB: ${HPN_HA_STUB:-1}
-      HPN_FLOOR_SETPOINT: ${HPN_FLOOR_SETPOINT:-35}
-      HPN_TICK_S: ${HPN_TICK_S:-2}
-    labels:
-      thermobench.controller: "heatpumpsn"
-      thermobench.controller.kind: "mqtt"

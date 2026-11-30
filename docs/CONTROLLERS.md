@@ -1,10 +1,11 @@
-# Controllers (pods)
+# Controllers (a kind of app)
 
 > Part of the ThermoBench guides — index and task map: [docs/README.md](README.md).
 
 The simulator only models the plant. The **brains** that drive it are separate: a
 controller reads sensors, decides, and writes controls. In ThermoBench those are called
-**controllers** (containers or processes; internally "pods").
+**apps** of kind `controller` — a container here, or a process on another
+machine that reaches the same broker or API.
 
 They are deliberately loosely coupled:
 
@@ -27,42 +28,44 @@ Two pieces make that work:
 ## Lifecycle
 
 ```bash
-bin/tbctl controllers                  # local pods + remote registry, with state
-bin/tbctl ctl heatpumpsn up            # docker compose --profile controllers up -d
-bin/tbctl ctl heatpumpsn down          # docker compose stop heatpumpsn
+bin/tbctl apps                         # every app with its kind and state
+bin/tbctl app heatpumpsn deploy        # fetch, build and start it (mqtt comes along)
+bin/tbctl app heatpumpsn up            # docker compose --profile heatpumpsn up -d
+bin/tbctl app heatpumpsn down          # docker compose stop heatpumpsn
 ```
 
 Under the hood:
 
 | endpoint | effect |
 |---|---|
-| `GET /rapi/controllers` | local entries from `controllers/<name>/controller.json` + container state, plus the remote registry |
-| `POST /rapi/controllers/<name>/up` | `docker compose --profile <profile> up -d --no-deps <service>` |
-| `POST /rapi/controllers/<name>/down` | `docker compose stop <service>` |
-| `POST /rapi/controllers/register` | add/refresh an external controller (heartbeat, TTL 120 s) |
-| `POST /rapi/controllers/<name>/unregister` | remove it from the registry |
+| `GET /rapi/apps` | local entries from `apps/<name>/app.json` + container state, plus the remote registry |
+| `POST /rapi/apps/<name>/up` | `docker compose --profile <profile> up -d --no-deps <service>` |
+| `POST /rapi/apps/<name>/down` | `docker compose stop <service>` |
+| `POST /rapi/apps/register` | add/refresh an external controller (heartbeat, TTL 120 s) |
+| `POST /rapi/apps/<name>/unregister` | remove it from the registry |
 
-Local pods live in `controllers/<name>/`:
+A local controller is an app like any other: a folder with an `app.json`, its code
+and a compose fragment (see [APPS.md](APPS.md#writing-your-own-app)).
 
 ```
-controllers/heatpumpsn/
-  controller.json     # name, service, kind, description, mqtt_prefix, docs
+apps/heatpumpsn/
+  app.json            # name, kind: controller, services, depends_on, description
+  docker-compose.yml  # the service, profile "heatpumpsn"
   controller.py       # the controller
   Dockerfile
 ```
 
-`controller.json` is what `/rapi/controllers` lists and what `tbctl ctl` acts on:
-
 ```json
-{"name": "heatpumpsn", "service": "heatpumpsn", "kind": "mqtt",
+{"name": "heatpumpsn", "kind": "controller", "profile": "heatpumpsn",
+ "compose": "apps/heatpumpsn/docker-compose.yml",
+ "services": ["heatpumpsn"], "depends_on": ["mqtt"],
  "description": "heater, pump and mixer relays over MQTT",
- "mqtt_prefix": "heatpumpsn/controller",
  "scenario": "scenarios/heatpumpsn_house.yaml"}
 ```
 
-The compose service sits behind the `controllers` profile, so it is not started with
-the simulator; enable the module list `TB_MODULES="mqtt controllers"` on the runtime host
-if you want `tbctl up` to bring pods along.
+`kind: controller` is a label, not a mechanism: it says this app is a brain, which is
+what `bin/tbctl apps` prints. It gets its own compose profile, so `bin/tbctl app
+heatpumpsn up` starts just that container.
 
 ## A controller that runs elsewhere
 
@@ -71,13 +74,13 @@ Any machine that can reach the broker (or the API) can host a controller:
 ```bash
 # on the controller host: speak MQTT, or REST against localhost:8081 through your tunnel
 # register it so the stack knows it is there, and refresh the heartbeat every minute
-curl -s -X POST http://localhost:8091/rapi/controllers/register \
+curl -s -X POST http://localhost:8091/rapi/apps/register \
      -H 'Content-Type: application/json' \
      -d '{"name": "heatpumpsn-remote", "kind": "mqtt",
           "url": "http://10.0.0.20:8080", "mqtt_prefix": "heatpumpsn/controller"}'
 ```
 
-Entries disappear from `/rapi/controllers` once their heartbeat is older than 120 s; no
+Entries disappear from `/rapi/apps` once their heartbeat is older than 120 s; no
 cleanup job is needed and a controller can leave and come back freely.
 
 ## Writing a controller
@@ -127,7 +130,7 @@ mocked hardware.
 ### What it controls
 
 Rooms in the simulator have no thermostats: nothing in the plant reacts to a room
-temperature on its own. The pod is what turns a temperature reading into heating, and the
+temperature on its own. The controller is what turns a temperature reading into heating, and the
 floor temperature it chases is its own `floor_setpoint` (35 °C), not a room setpoint.
 
 | output | topic (retained) | meaning |
@@ -197,45 +200,42 @@ Assistant normally publishes retained `ON` commands every ~5 minutes to keep the
 circuits alive, so with no HA in the stack the stub sends those keep-alives itself. Set
 `HPN_HA_STUB=0` when a real HA (or your own publisher) drives the controller.
 
-### Start the HeatpumpsN pod
+### Start the HeatpumpsN controller
 
 Four commands, from the runtime host's service folder (or through the tunnel with the
 `curl` equivalents):
 
 ```bash
-# 1. once per host: enable the modules and build the pod image
-#    config/tb.env: TB_MODULES="mqtt controllers homeassistant screenshot"
-bin/tbctl install
-bin/tbctl up                        # simulator, agent, broker (+ HA if enabled)
+# 1. once per host: deploy the apps (mqtt comes along as a dependency)
+bin/tbctl deploy simulator mqtt heatpumpsn
 
-# 2. load the scenario the pod is written for
+# 2. load the scenario it is written for
 curl -s -X POST "http://localhost:8081/api/scenario?run=1&save=1" \
      -H 'Content-Type: text/yaml' --data-binary @scenarios/heatpumpsn_house.yaml
 
-# 3. start the pod (passes the "controllers" profile for this service only, so it works
-#    even if "controllers" is not in TB_MODULES)
-bin/tbctl ctl heatpumpsn up
+# 3. (re)start it after the scenario switch; it retries until the broker answers
+bin/tbctl app heatpumpsn up
 
 # 4. check that it is alive and driving the plant
-bin/tbctl controllers | jq '.local[] | {name, running, status}'
+bin/tbctl apps | jq '.apps[] | {name, deployed, state}'
 curl -s http://localhost:8081/api/components/boiler1/controls | jq '.controls'
 curl -s http://localhost:8081/api/sensors | jq '.sensors["boiler1.burner_on"]'
 ```
 
-`POST /rapi/controllers/heatpumpsn/up` is the same thing over HTTP, and
-`bin/tbctl ctl heatpumpsn down` (`POST …/down`) stops it — the plant keeps running with
-the last control values, which is exactly what "pods may come and go" means.
+`POST /rapi/apps/heatpumpsn/deploy` is the same thing over HTTP, and
+`bin/tbctl app heatpumpsn down` (`POST …/down`) stops it — the plant keeps running with
+the last control values, which is exactly what "apps may come and go" means.
 
-Settings, all optional, in `config/tb.env` (or the environment of `bin/tbctl up`):
+Settings, all optional, in `config/tb.env` on the runtime host:
 
 | variable | default | meaning |
 |---|---|---|
 | `HPN_HA_STUB` | `1` | emulate Home Assistant's keep-alive ON repetitions; set `0` once real HA automations do it |
-| `HPN_FLOOR_SETPOINT` | `35` | floor forward temperature the pod chases (°C) |
+| `HPN_FLOOR_SETPOINT` | `35` | floor forward temperature the controller chases (°C) |
 | `HPN_TICK_S` | `2` | wall-clock seconds per control cycle |
 | `MQTT_HOST` / `MQTT_PORT` | `mosquitto` / `1883` | broker, by compose service name |
 
-The pod has no host port and no dependency on the broker container: it retries until it
+The controller has no host port and no dependency on the broker container: it retries until it
 can connect, so it also works against a broker on another machine.
 
 ### Running the demo
@@ -260,10 +260,10 @@ to see that the controller is not the only source of heat.
 
 ```bash
 # on the runtime host
-TB_MODULES="mqtt controllers" bin/tbctl install && bin/tbctl up
+bin/tbctl deploy simulator mqtt heatpumpsn
 curl -s -X POST "http://localhost:8081/api/scenario?run=1&save=1" \
      -H 'Content-Type: text/yaml' --data-binary @scenarios/heatpumpsn_house.yaml
-bin/tbctl ctl heatpumpsn up
+bin/tbctl app heatpumpsn up
 
 # watch the plant follow the controller
 curl -s http://localhost:8081/api/sensors | jq '{boiler: .sensors["boiler1.burner_on"],
@@ -288,8 +288,9 @@ windows no longer line up.
 
 ### Porting another controller
 
-1. create `controllers/<name>/` with `controller.json`, your code and a `Dockerfile`;
-2. add a compose service behind the `controllers` profile (and the
-   `thermobench.controller` label if you want it in `docker ps` filters);
+1. create `apps/<name>/` with an `app.json` (`kind: controller`), your code and a
+   `Dockerfile`;
+2. add a compose fragment with its own profile (and the `thermobench.app` label if you
+   want it in `docker ps` filters);
 3. describe its topics in the scenario `mqtt:` section (or use the generic topics);
-4. `bin/tbctl ctl <name> up`.
+4. `bin/tbctl app <name> up`.

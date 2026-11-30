@@ -20,7 +20,7 @@ installed on either host.
 
 ```bash
 # config/tb.env on the runtime host
-TB_MODULES="mqtt homeassistant controllers screenshot"
+bin/tbctl deploy homeassistant          # mqtt comes along as a dependency
 TB_HA_PORT=8124          # host port; 8123 is often already taken
 TB_MQTT_PORT=1884        # 1883 is often already taken
 
@@ -379,8 +379,8 @@ Also in the OpenAPI document: <http://localhost:8091/rapi/docs> (tag *homeassist
 
 | symptom | cause |
 |---|---|
-| `Home Assistant is not reachable at http://homeassistant:8123` | containers not up, or the module is not in `TB_MODULES` — `bin/tbctl up`, then `bin/tbctl status` |
-| `the homeassistant module is not enabled: add it to TB_MODULES` | `bin/tbctl ha start` while the module is disabled in `config/tb.env` |
+| `Home Assistant is not reachable at http://homeassistant:8123` | the app is not deployed/started — `bin/tbctl app homeassistant deploy`, then `bin/tbctl apps` |
+| `cannot deploy the homeassistant app` | the agent could not fetch its source or start compose — `bin/tbctl logs` and `bin/tbctl rapi logs?service=homeassistant` |
 | `creating a long-lived token failed` | HA version without the websocket command, or an exec failure — check `bin/tbctl logs homeassistant` |
 | entities stay `unavailable` | simulator stopped (`{prefix}/{sim}/status` = offline) or the bridge cannot reach the broker: `bin/tbctl logs ha-bridge` |
 | entities of an old scenario linger | the bridge retires them on the next sync (it reads the retained configs back); if not, `docker restart thermobench-ha-bridge` and check `bin/tbctl logs ha-bridge` |

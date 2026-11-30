@@ -1,0 +1,11 @@
+{
+  "name": "screenshot",
+  "description": "Headless chromium service behind GET /rapi/screenshot and bin/tbctl shot.",
+  "kind": "service",
+  "profile": "screenshot",
+  "compose": "apps/screenshot/docker-compose.yml",
+  "services": ["screenshot"],
+  "files": [],
+  "depends_on": [],
+  "default": false
+}

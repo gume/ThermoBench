@@ -19,7 +19,7 @@ def sandbox(tmp_path):
 
 @pytest.fixture
 def client(sandbox):
-    app = create_app(tb_home=sandbox, mode="venv",
+    app = create_app(tb_home=sandbox, mode="offline",
                      sim_url="http://127.0.0.1:9", shot_url="")
     app.config["TESTING"] = True
     with app.test_client() as c:
@@ -29,17 +29,21 @@ def client(sandbox):
 def test_health(client, sandbox):
     j = client.get("/rapi/health").get_json()
     assert j["ok"] is True
-    assert j["mode"] == "venv"
+    assert j["mode"] == "offline"
     assert j["tb_home"] == str(sandbox)
-    assert j["host_dir"] == str(sandbox)  # venv mode: no container indirection
+    assert j["host_dir"] == str(sandbox)  # offline: no container indirection
+    assert j["default_apps"] == ["simulator"]
+    assert j["apps"] == []                # nothing deployed in this sandbox
+    assert j["available"] == []           # no apps/ folder either
 
 
-def test_status_venv_mode(client):
+def test_status_in_offline_mode_is_explicit(client):
     r = client.get("/rapi/status")
     j = r.get_json()
     assert j["ok"] is True
-    assert j["mode"] == "venv"
-    assert "processes" in j["stack"]
+    assert j["mode"] == "offline"
+    assert j["stack"]["containers"] == []
+    assert "docker is not reachable" in j["stack"]["error"]
     assert "error" in j["simulator"]  # sim_url unreachable in tests
 
 
@@ -131,11 +135,13 @@ def test_rapi_test_reports_failure_when_compose_unavailable(sandbox):
         assert "host path" in j["output"]
 
 
-def test_logs_404_when_missing(client):
-    assert client.get("/rapi/logs?service=nope").status_code == 404
+def test_logs_need_docker(client):
+    r = client.get("/rapi/logs?service=simulator")
+    assert r.status_code == 503
+    assert "docker" in r.get_json()["error"]
 
 
-def test_ha_status_venv_mode(client, sandbox):
+def test_ha_status_offline(client, sandbox):
     j = client.get("/rapi/ha").get_json()
     assert j["ok"] is True
     assert j["reachable"] is False        # no Home Assistant in this sandbox
@@ -163,7 +169,7 @@ def test_ha_start_without_module_is_a_400(client):
     assert r.get_json()["ok"] is False
 
 
-def test_ha_mcp_status_venv_mode(client):
+def test_ha_mcp_status_offline(client):
     j = client.get("/rapi/ha/mcp").get_json()
     assert j["ok"] is True
     assert j["installed"] is False          # nothing installed in this sandbox
@@ -189,16 +195,13 @@ def test_delete_file_round_trip(client, sandbox):
     assert client.delete("/rapi/file?path=../etc/passwd").status_code == 403
 
 
-def test_install_endpoint_reports_a_missing_service_folder(client, sandbox):
-    """venv mode: /rapi/install is the API form of `tbctl install`.
-
-    It refuses to touch a folder that is not the service folder (no requirements.txt),
-    instead of creating a half-populated .venv somewhere else.
-    """
+def test_install_needs_docker_and_a_deployed_app(client):
+    """/rapi/install builds the deployed set; it never invents one."""
     r = client.post("/rapi/install")
-    assert r.status_code == 500
-    assert "requirements.txt" in r.get_json()["error"]
-    assert not (sandbox / ".venv").exists()
+    assert r.status_code == 503           # offline: no docker here
+    r = client.post("/rapi/refresh")
+    assert r.status_code == 409           # and nothing is deployed
+    assert "POST /rapi/deploy" in r.get_json()["error"]
 
 
 def test_every_rapi_route_is_in_the_openapi_document(client):

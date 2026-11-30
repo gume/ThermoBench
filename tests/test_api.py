@@ -158,9 +158,9 @@ def test_guides_are_listed_with_titles(api_client):
     j = api_client.get("/api/guides").get_json()
     assert j["ok"] is True
     names = [d["name"] for d in j["docs"]]
-    # the how-to pages the project ships: index, start, run, scenario, controllers, HA, modules
+    # the how-to pages the project ships: index, start, run, scenario, controllers, HA, apps
     for name in ("README.md", "GETTING_STARTED.md", "SIMULATION.md", "SCENARIO.md",
-                 "CONTROLLERS.md", "HOME_ASSISTANT.md", "MODULES.md", "API.md"):
+                 "CONTROLLERS.md", "HOME_ASSISTANT.md", "APPS.md", "API.md"):
         assert name in names, name
     assert j["index"] == "/api/guides/README.md"
     first = next(d for d in j["docs"] if d["name"] == "SCENARIO.md")
