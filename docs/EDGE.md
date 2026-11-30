@@ -29,6 +29,7 @@ the compose network. The edge is only the outside door.
 ```bash
 bin/tbctl deploy edge          # it is part of the default set: bin/tbctl deploy
 bin/tbctl routes               # the host map, with a live probe per route
+bin/tbctl edge reload          # apply an edited Caddyfile (no rebuild, no restart)
 ```
 
 `bin/tbctl routes` prints one line per route and asks Caddy for each of them, so a
@@ -41,7 +42,7 @@ edge: http://localhost:8099   (domain localhost, port 8099)
   ha.localhost   -> Home Assistant (also its websocket API)         [200]
   mqtt.localhost -> MQTT over WebSocket (subprotocol mqtt, path /mqtt) [-]
   sim.localhost  -> simulator dashboard and REST API                 [200]
-tunnel it with:  ssh -N -L 8099:localhost:8099 <host>
+forward port 8099 to this host and open the names above
 ```
 
 MQTT shows `-` because an HTTP probe cannot open a WebSocket; everything else
@@ -143,9 +144,18 @@ Two files, by design:
    ```
 
 `tests/test_edge.py` fails when the two disagree, so a host cannot be documented
-without being routed (or routed without being reported). Then
-`bin/tbctl deploy edge` (or `bin/tbctl restart`) picks the new Caddyfile up — it is
-bind-mounted, so no image build is needed.
+without being routed (or routed without being reported).
+
+Then apply it — the Caddyfile is bind-mounted, so no image is built:
+
+```bash
+bin/tbctl edge reload              # caddy reload, through the API; a second of downtime
+bin/tbctl routes                   # the new host is there, with its status code
+```
+
+If the new upstream is a container of a *new* app, deploy that app first
+(`bin/tbctl deploy <app>`); a route pointing at something that does not exist
+answers `502`, which `routes` shows as the status code instead of `200`.
 
 ## Configuration
 
