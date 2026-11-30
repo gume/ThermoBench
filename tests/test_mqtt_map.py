@@ -131,3 +131,29 @@ def test_three_circuits_with_mixer_before_pump():
     assert ("boiler1.supply_temp", "mixer1.hot_temp") in conns
     assert ("mixer1.supply_temp", "floor_bath.supply_temp") in conns
     assert ("pump3.flow", "floor_bath.flow") in conns
+
+
+def test_radiator_circuits_feed_several_rooms():
+    engine = SimulationEngine(str(ROOT / "scenarios" / "heatpumpsn_house.yaml"))
+    conns = {(c["from"], c["to"]) for c in engine.scenario["connections"]}
+    rooms = {cid for cid, comp in engine.components.items() if comp.type_name == "room"}
+    emitters = {cid: comp.get_param("circuit") for cid, comp in engine.components.items()
+                if comp.type_name in ("radiator", "floor")}
+    # three rooms on rad1, two on rad2, one floor room
+    rad1 = [e for e, c in emitters.items() if c == "rad1"]
+    rad2 = [e for e, c in emitters.items() if c == "rad2"]
+    assert len(rad1) == 3 and len(rad2) == 2
+    assert rooms == {"living", "kitchen", "hall", "bedroom", "office", "bathroom"}
+    # every radiator is plumbed to its circuit pump, the boiler and its own room
+    for emitter in rad1 + rad2:
+        pump = "pump1" if emitters[emitter] == "rad1" else "pump2"
+        room = {"rad_living": "living", "rad_kitchen": "kitchen", "rad_hall": "hall",
+                "rad_bed": "bedroom", "rad_office": "office"}[emitter]
+        assert (f"{pump}.flow", f"{emitter}.flow") in conns
+        assert ("boiler1.supply_temp", f"{emitter}.supply_temp") in conns
+        assert (f"{emitter}.return_temp", "boiler1.return_temp") in conns
+        assert (f"{room}.temperature", f"{emitter}.room_temp") in conns
+        assert (f"{emitter}.heat_kw", f"{room}.heat_kw") in conns
+    # the boiler still sees each pump's flow exactly once
+    boiler_flow_sources = sorted(src for src, dst in conns if dst == "boiler1.flow")
+    assert boiler_flow_sources == ["pump1.flow", "pump2.flow", "pump3.flow"]

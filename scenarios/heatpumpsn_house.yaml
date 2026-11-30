@@ -2,9 +2,16 @@
 # HeatpumpsN controller pod (controllers/heatpumpsn).
 #
 #   radiator circuit 1   boiler -> pump1 -> radiator -> living room
+#                                       -> radiator -> kitchen
+#                                       -> radiator -> hall
 #   radiator circuit 2   boiler -> pump2 -> radiator -> bedroom
+#                                       -> radiator -> office
 #   floor circuit        boiler -> mixer1 -> pump3 -> floor pipes -> bathroom
 #                        (in this house the mixer sits BEFORE the pump)
+#
+# A circuit is one pump feeding several radiators in parallel: every radiator gets the
+# boiler's forward temperature and its circuit's flow, and emits according to its own
+# rated power. The boiler still sees each pump's flow once, so flow is not double-counted.
 #
 # The controller owns the heater relay, the three pump relays and the pulsed
 # open/close motor of the mixer. It reads the three temperatures physically mounted on
@@ -47,10 +54,10 @@ components:
              standby_loss_kw: 0.05, initial_tank_temp: 30.0}
     controls: {on: false, setpoint: 60.0}
 
-  # --- circuit rad1 ---------------------------------------------------------
+  # --- circuit rad1: one pump, three radiators ------------------------------
   - id: pump1
     type: pump
-    params: {rated_flow_lpm: 12.0, ramp_s: 5.0, power_w: 70.0}
+    params: {rated_flow_lpm: 16.0, ramp_s: 5.0, power_w: 85.0}
     controls: {on: false}
 
   - id: rad_living
@@ -63,10 +70,30 @@ components:
              initial_temp: 18.0}
     controls: {setpoint: 21.0}
 
-  # --- circuit rad2 ---------------------------------------------------------
+  - id: rad_kitchen
+    type: radiator
+    params: {rated_power_kw: 1.6, nominal_delta_t: 20.0, exponent: 1.3, circuit: rad1}
+
+  - id: kitchen
+    type: room
+    params: {volume_m3: 42.0, ua_w_per_k: 40.0, internal_capacity_kj_per_k: 140.0,
+             initial_temp: 17.5}
+    controls: {setpoint: 21.0}
+
+  - id: rad_hall
+    type: radiator
+    params: {rated_power_kw: 1.2, nominal_delta_t: 20.0, exponent: 1.3, circuit: rad1}
+
+  - id: hall
+    type: room
+    params: {volume_m3: 30.0, ua_w_per_k: 32.0, internal_capacity_kj_per_k: 80.0,
+             initial_temp: 16.5}
+    controls: {setpoint: 19.0}
+
+  # --- circuit rad2: one pump, two radiators --------------------------------
   - id: pump2
     type: pump
-    params: {rated_flow_lpm: 6.0, ramp_s: 5.0, power_w: 45.0}
+    params: {rated_flow_lpm: 10.0, ramp_s: 5.0, power_w: 55.0}
     controls: {on: false}
 
   - id: rad_bed
@@ -77,6 +104,16 @@ components:
     type: room
     params: {volume_m3: 38.0, ua_w_per_k: 34.0, internal_capacity_kj_per_k: 120.0,
              initial_temp: 17.5}
+    controls: {setpoint: 20.0}
+
+  - id: rad_office
+    type: radiator
+    params: {rated_power_kw: 1.0, nominal_delta_t: 20.0, exponent: 1.3, circuit: rad2}
+
+  - id: office
+    type: room
+    params: {volume_m3: 26.0, ua_w_per_k: 26.0, internal_capacity_kj_per_k: 70.0,
+             initial_temp: 16.0}
     controls: {setpoint: 20.0}
 
   # --- circuit floor (mixer before the pump) --------------------------------
@@ -104,34 +141,51 @@ components:
     controls: {setpoint: 22.0}
 
 connections:
-  # hydraulic flow: pumps move the water, the boiler sees the sum
+  # hydraulic flow: pumps move the water, the boiler sees the sum (once per pump)
   - {from: pump1.flow, to: boiler1.flow}
   - {from: pump2.flow, to: boiler1.flow}
   - {from: pump3.flow, to: boiler1.flow}
+  # rad1: three radiators in parallel on pump1
   - {from: pump1.flow, to: rad_living.flow}
+  - {from: pump1.flow, to: rad_kitchen.flow}
+  - {from: pump1.flow, to: rad_hall.flow}
+  # rad2: two radiators in parallel on pump2
   - {from: pump2.flow, to: rad_bed.flow}
+  - {from: pump2.flow, to: rad_office.flow}
   - {from: pump3.flow, to: floor_bath.flow}
 
-  # forward temperatures
+  # forward temperatures: the radiators take the boiler water directly
   - {from: boiler1.supply_temp, to: rad_living.supply_temp}
+  - {from: boiler1.supply_temp, to: rad_kitchen.supply_temp}
+  - {from: boiler1.supply_temp, to: rad_hall.supply_temp}
   - {from: boiler1.supply_temp, to: rad_bed.supply_temp}
+  - {from: boiler1.supply_temp, to: rad_office.supply_temp}
   - {from: boiler1.supply_temp, to: mixer1.hot_temp}       # water before the mixer
   - {from: mixer1.supply_temp, to: floor_bath.supply_temp} # mixed water after the mixer
 
   # returns: back to the boiler, and to the mixer cold port for recirculation
   - {from: rad_living.return_temp, to: boiler1.return_temp}
+  - {from: rad_kitchen.return_temp, to: boiler1.return_temp}
+  - {from: rad_hall.return_temp, to: boiler1.return_temp}
   - {from: rad_bed.return_temp, to: boiler1.return_temp}
+  - {from: rad_office.return_temp, to: boiler1.return_temp}
   - {from: floor_bath.return_temp, to: boiler1.return_temp}
   - {from: floor_bath.return_temp, to: mixer1.cold_temp}
 
   # room feedback into the emitters
   - {from: living.temperature, to: rad_living.room_temp}
+  - {from: kitchen.temperature, to: rad_kitchen.room_temp}
+  - {from: hall.temperature, to: rad_hall.room_temp}
   - {from: bedroom.temperature, to: rad_bed.room_temp}
+  - {from: office.temperature, to: rad_office.room_temp}
   - {from: bathroom.temperature, to: floor_bath.room_temp}
 
   # heat delivered into the rooms
   - {from: rad_living.heat_kw, to: living.heat_kw}
+  - {from: rad_kitchen.heat_kw, to: kitchen.heat_kw}
+  - {from: rad_hall.heat_kw, to: hall.heat_kw}
   - {from: rad_bed.heat_kw, to: bedroom.heat_kw}
+  - {from: rad_office.heat_kw, to: office.heat_kw}
   - {from: floor_bath.heat_kw, to: bathroom.heat_kw}
 
 # External controller mapping: the simulator listens on the controller's state topics

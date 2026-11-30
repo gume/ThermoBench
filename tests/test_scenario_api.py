@@ -93,7 +93,7 @@ def test_upload_with_mqtt_mapping_activates_the_bridge_mapping(api_client):
     assert len(j["mqtt_mapped_topics"]) == 6
     assert "heatpumpsn/controller/state/mixer_open" in j["mqtt_mapped_topics"]
     state = api_client.get("/api/state").get_json()
-    assert state["status"]["components"] == 11
+    assert state["status"]["components"] == 17   # 3 radiator circuits' worth of rooms
     diagram = api_client.get("/api/diagram").get_json()
     columns = {c["circuit"]: c for c in diagram["columns"]}
     assert set(columns) == {"rad1", "rad2", "floor"}

@@ -191,11 +191,15 @@ circuits alive, so with no HA in the stack the stub sends those keep-alives itse
 
 ### Running the demo
 
-The demo scenario `scenarios/heatpumpsn_house.yaml` is built for it:
+The demo scenario `scenarios/heatpumpsn_house.yaml` is built for it — six rooms on three
+circuits, with the radiators of a circuit in parallel on that circuit's pump:
 
 ```
 boiler1 ──┬─ pump1 → radiator → living room          (circuit rad1)
+          │        → radiator → kitchen
+          │        → radiator → hall
           ├─ pump2 → radiator → bedroom              (circuit rad2)
+          │        → radiator → office
           └─ mixer1 → pump3 → floor pipes → bathroom (circuit floor, mixer before pump)
 ```
 

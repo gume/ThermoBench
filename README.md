@@ -284,8 +284,9 @@ emulation of the ESP32 firmware of the same name: it reads three temperatures, d
 the heater relay, three pump relays and the pulsed open/close motor of a three-way
 mixer, and speaks the firmware's MQTT contract unchanged
 (`heatpumpsn/controller/state/...`, `.../cmd/...`). The demo scenario
-[scenarios/heatpumpsn_house.yaml](scenarios/heatpumpsn_house.yaml) has three circuits —
-two radiator loops and a floor loop where the mixer sits **before** the pump:
+[scenarios/heatpumpsn_house.yaml](scenarios/heatpumpsn_house.yaml) has three circuits and
+six rooms — three radiators in parallel on `pump1`, two on `pump2`, and a floor loop where
+the mixer sits **before** the pump:
 
 ```bash
 # on the runtime host, with modules "mqtt controllers" enabled:
