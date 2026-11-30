@@ -36,6 +36,9 @@ services:
     environment:
       TB_HOME: /srv/thermobench
       RUNTIME_PORT: "8090"
+      # this container's own name: restart-agent and the network join act on it, so
+      # a second install (own TB_AGENT_CONTAINER) must not touch the first one
+      TB_AGENT_CONTAINER: ${TB_AGENT_CONTAINER:-thermobench-runtime}
       # apps to deploy on a fresh `POST /rapi/deploy` with no body
       TB_APPS: ${TB_APPS:-simulator}
       # where app sources come from when they are not in the service folder yet
