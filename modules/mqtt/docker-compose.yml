@@ -8,7 +8,7 @@ services:
     profiles: ["mqtt"]
     restart: unless-stopped
     ports:
-      - "${TB_MQTT_PORT:-1883}:1883"
+      - "${TB_MQTT_PORT:-1884}:1883"   # host port TB_MQTT_PORT -> container 1883
     volumes:
       - ./modules/mqtt/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
 

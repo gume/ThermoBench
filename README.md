@@ -19,9 +19,9 @@ New here? Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 ```
  dev machine (this repo, WSL)                headless target host (docker)
  ┌──────────────────────────┐   tunnel/ssh   ┌──────────────────────────────────────┐
- │ bin/tbctl                │ ─────────────► │ ~/thermobench  (service folder)      │
+ │ bin/tbctl                │ ─────────────► │ <service folder> (e.g. /opt/thermobench) │
  │  push-api ── HTTP tar ──►│  localhost:    │  ┌─────────────┐  ┌──────────────┐  │
- │  rapi/shot/ratest ◄──────┼── 8090 ──────► │  │ runtime     │  │ simulator    │  │
+ │  rapi/shot/ratest ◄──────┼── 8091 ──────► │  │ runtime     │  │ simulator    │  │
  │  git push (optional)     │                │  │ agent       │──│ (dashboard + │  │
  │  scp/rsync (optional)    │── ssh ────────►│  │ /rapi/*     │  │  REST + MQTT)│  │
  └──────────────────────────┘                │  └─────────────┘  └──────┬───────┘  │
@@ -32,8 +32,9 @@ New here? Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
                                              └──────────────────────────────────────┘
 ```
 
-Everything on the target lives inside the service folder (`~/thermobench` by
-default). Nothing is installed on the host OS: docker mode builds images and runs
+Everything on the target lives inside the service folder (the actual folder
+`install.sh` runs from, e.g. `/opt/thermobench` — never the home root). Nothing is
+installed on the host OS: docker mode builds images and runs
 containers; without docker, `bin/tbctl` uses a python virtualenv inside the folder.
 
 ## Repository layout
@@ -70,8 +71,8 @@ containers; without docker, `bin/tbctl` uses a python virtualenv inside the fold
 ```bash
 git clone https://github.com/gume/ThermoBench.git && cd ThermoBench
 bin/tbctl install          # docker if available, otherwise .venv inside this folder
-bin/tbctl up               # simulator on :8080, runtime API on :8090
-# dashboard: http://localhost:8080/    API: http://localhost:8080/api/status
+bin/tbctl up               # simulator on :8081, runtime API on :8091 (check free ports first: ss -tln)
+# dashboard: http://localhost:8081/    API: http://localhost:8081/api/status
 bin/tbctl down
 ```
 
@@ -87,16 +88,23 @@ See [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) for the full walkthrough.
 In short:
 
 ```bash
-# 1. on the headless host (has docker):
-curl -sL https://raw.githubusercontent.com/gume/ThermoBench/main/install.sh | sh
-#    -> clones into ~/thermobench, builds images, starts simulator (:8080) + runtime agent (:8090)
+# 0. check which ports are free on the target (its 8080/8090/1883/8123 may be taken):
+ssh user@<remote-ip> 'ss -tln'
+
+# 1. on the headless host (has docker): pick a dedicated folder and install INTO it
+#    (the installer uses the folder it runs from and refuses the home root ~):
+ssh user@<remote-ip> 'mkdir -p /opt/thermobench && cd /opt/thermobench && curl -sL https://raw.githubusercontent.com/gume/ThermoBench/main/install.sh | sh'
+#    -> clones into /opt/thermobench, builds images, starts simulator (:8081) + runtime agent (:8091)
+#    -> if a default port is taken there, set TB_PORT/TB_RUNTIME_PORT in
+#       /opt/thermobench/config/tb.env and run: bin/tbctl restart
+#    -> on the dev machine set TB_REMOTE_HOME=/opt/thermobench in config/tb.env (ssh commands)
 
 # 2. from the dev machine, open a tunnel to the given IP:port:
-ssh -N -L 8080:localhost:8080 -L 8090:localhost:8090 user@<remote-ip>
+ssh -N -L 8081:localhost:8081 -L 8091:localhost:8091 user@<remote-ip>
 
 # 3. verify and use:
-bin/tbctl rapi health                 # runtime API via localhost:8090
-curl -s http://localhost:8080/api/status
+bin/tbctl rapi health                 # runtime API via localhost:8091
+curl -s http://localhost:8081/api/status
 ```
 
 Code transfer to the remote (pick one; none of them install anything on either host):
@@ -187,10 +195,10 @@ Register it by importing the module before loading the scenario
 `thermobench/components/__init__.py`), then use `type: heatpump` in the scenario.
 Unknown types and bad connections are rejected at load time with clear errors.
 
-## Runtime API (`/rapi/*`, served by the runtime agent on port `TB_RUNTIME_PORT` = 8090)
+## Runtime API (`/rapi/*`, served by the runtime agent on port `TB_RUNTIME_PORT` = 8091)
 
 Reachable on the target host directly, or from the dev machine through the tunnel
-as `http://localhost:8090/rapi/...`. All file paths are confined to the service
+as `http://localhost:8091/rapi/...`. All file paths are confined to the service
 folder (path traversal is rejected with 403).
 
 | endpoint | description |
@@ -216,12 +224,16 @@ Dev-side shortcuts (through the tunnel): `bin/tbctl rapi <path>`,
 Enable in `config/tb.env` on the target, e.g. `TB_MODULES="mqtt control screenshot"`,
 then restart (`POST /rapi/restart` or `bin/tbctl restart`).
 
-- **mqtt** — mosquitto broker on `TB_MQTT_PORT` (1883); the simulator then publishes
-  sensors and subscribes to control topics automatically (service name `mosquitto`).
+- **mqtt** — mosquitto broker on host port `TB_MQTT_PORT` (default 1884; 1883 is often
+  already taken); the simulator then publishes sensors and subscribes to control
+  topics automatically (service name `mosquitto`). If the target already runs an
+  MQTT broker on the host (e.g. on 1883), skip this module and set
+  `TB_MQTT_HOST=172.17.0.1` (docker bridge gateway = the host) in `config/tb.env`
+  instead — the simulator will use the host's broker.
 - **control** — demo control logic: a thermostat that reads the room sensor and drives
   the boiler setpoint over the REST API.
-- **homeassistant** — Home Assistant on `TB_HA_PORT` (8123), config in
-  `volumes/homeassistant/`.
+- **homeassistant** — Home Assistant on host port `TB_HA_PORT` (default 8124; 8123 is
+  often already taken by a host-level HA), config in `volumes/homeassistant/`.
 - **screenshot** — headless chromium service; powers `GET /rapi/screenshot` and
   `bin/tbctl shot`.
 
@@ -248,14 +260,15 @@ Expected: `65 passed` (components, engine, scenario validation, REST API, runtim
 | var | default | meaning |
 |---|---|---|
 | `TB_HOST` | empty | `user@ip` of the target; enables ssh-forwarded lifecycle commands |
-| `TB_REMOTE_HOME` | `~/thermobench` | service folder on the target |
+| `TB_REMOTE_HOME` | `/opt/thermobench` | service folder on the target (the folder where install.sh ran there) |
 | `TB_SSH_PORT` / `TB_SSH_KEY` | 22 / — | ssh options for `sync`/`deploy`/`tunnel`/`ssh` |
-| `TB_PORT` | 8080 | published port of the simulator dashboard/API |
-| `TB_RUNTIME_PORT` | 8090 | published port of the runtime agent (`/rapi/*`) — tunnel this one |
+| `TB_PORT` | 8081 | published port of the simulator dashboard/API (8080 is often taken — check `ss -tln` on the target) |
+| `TB_RUNTIME_PORT` | 8091 | published port of the runtime agent (`/rapi/*`) — tunnel this one |
 | `TB_SCENARIO` | `scenarios/demo_house.yaml` | scenario file inside the folder |
 | `TB_MODULES` | empty | space-separated module profiles to launch |
 | `TB_EXTRA_REPOS` | empty | extra module repos (git URLs) cloned into `modules.d/` |
-| `TB_MQTT_PORT` / `TB_HA_PORT` | 1883 / 8123 | module ports |
+| `TB_MQTT_PORT` / `TB_HA_PORT` | 1884 / 8124 | module host ports (host-level services often use 1883/8123) |
+| `TB_MQTT_HOST` | empty | broker for the simulator's MQTT bridge; `172.17.0.1` = the host's own broker |
 | `TB_MODE` | auto | `docker` or `venv` runtime mode |
 | `TB_REPO` / `TB_INSTALL_URL` | github URLs | used by `install.sh` / `refresh` |
 

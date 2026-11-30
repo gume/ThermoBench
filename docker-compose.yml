@@ -16,7 +16,7 @@ services:
     container_name: thermobench-simulator
     restart: unless-stopped
     ports:
-      - "${TB_PORT:-8080}:8080"
+      - "${TB_PORT:-8081}:8080"   # host port TB_PORT -> container 8080
     volumes:
       # bind mounts inside the service folder: code/scenario/test changes apply
       # on container restart without rebuilding the image (tests run in the
@@ -44,7 +44,7 @@ services:
     container_name: thermobench-runtime
     restart: unless-stopped
     ports:
-      - "${TB_RUNTIME_PORT:-8090}:8090"
+      - "${TB_RUNTIME_PORT:-8091}:8090"   # host port TB_RUNTIME_PORT -> container 8090
     volumes:
       - .:/srv/thermobench                 # the service folder (agent confines itself to it)
       - /var/run/docker.sock:/var/run/docker.sock   # drive the host docker daemon
@@ -52,7 +52,7 @@ services:
       TB_HOME: /srv/thermobench
       RUNTIME_PORT: "8090"
       TB_AGENT_MODE: docker
-      TB_PORT: ${TB_PORT:-8080}
+      TB_PORT: ${TB_PORT:-8081}
       TB_SCENARIO: ${TB_SCENARIO:-scenarios/demo_house.yaml}
       TB_MODULES: ${TB_MODULES:-}
       SIM_URL: http://simulator:8080

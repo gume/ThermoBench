@@ -60,11 +60,11 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
     app.config["TB_HOME"] = Path(tb_home or os.environ.get("TB_HOME") or DEFAULT_TB_HOME).resolve()
     app.config["MODE"] = mode or _detect_mode()
     app.config["SIM_URL"] = (sim_url or os.environ.get("SIM_URL")
-                             or f"http://localhost:{os.environ.get('TB_PORT', '8080')}")
+                             or f"http://localhost:{os.environ.get('TB_PORT', '8081')}")
     app.config["SHOT_URL"] = shot_url if shot_url is not None else os.environ.get("SHOT_URL", "")
     app.config["TB_MODULES"] = [m for m in os.environ.get("TB_MODULES", "").split() if m]
     app.config["TB_SCENARIO"] = os.environ.get("TB_SCENARIO", "scenarios/demo_house.yaml")
-    app.config["TB_PORT"] = os.environ.get("TB_PORT", "8080")
+    app.config["TB_PORT"] = os.environ.get("TB_PORT", "8081")
     app.config["MAX_TEXT_BYTES"] = 2 * 1024 * 1024
 
     TB_HOME: Path = app.config["TB_HOME"]
@@ -373,7 +373,7 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
 
 
 def main() -> int:
-    port = int(os.environ.get("RUNTIME_PORT", "8090"))
+    port = int(os.environ.get("RUNTIME_PORT", "8091"))
     pid_file = os.environ.get("TB_PID_FILE")
     if pid_file:
         Path(pid_file).write_text(str(os.getpid()))
