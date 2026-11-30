@@ -94,6 +94,14 @@ async function refreshDiagram() {
   } catch (e) { /* diagram is optional */ }
 }
 
+// Cards are built once and then updated in place. Rebuilding them on every poll would
+// close an open params panel and steal the focus from whatever is being edited.
+const cards = new Map();      // component id -> { el, signature, sensors, controls, params }
+let cardOrder = [];           // component ids, in the order they were laid out
+let lastConns = "";
+const openParams = new Set(); // params panels the user opened, kept across rebuilds
+let specsRev = 0;             // bumped when the component descriptions arrive
+
 function render(st) {
   document.getElementById("sim-name").textContent = st.status.name;
   const badge = document.getElementById("badge");
@@ -103,52 +111,89 @@ function render(st) {
   document.getElementById("dt").textContent = st.status.dt;
 
   const host = document.getElementById("components");
-  host.innerHTML = "";
-  for (const [cid, comp] of Object.entries(st.components)) {
-    host.appendChild(renderComponent(cid, comp));
+  const ids = Object.keys(st.components);
+  if (ids.length !== cardOrder.length || ids.some((id, i) => id !== cardOrder[i])) {
+    host.innerHTML = "";                       // another scenario: lay the cards out again
+    cards.clear();
+    cardOrder = ids;
+    for (const cid of ids) host.appendChild(buildCard(cid, st.components[cid]));
   }
+  for (const cid of ids) updateCard(cid, st.components[cid]);
 
   const conns = document.getElementById("connections");
-  conns.innerHTML = st.connections
-    .map(c => `<li>${c.from} &rarr; ${c.to}</li>`).join("");
+  const html = st.connections.map(c => `<li>${c.from} &rarr; ${c.to}</li>`).join("");
+  if (html !== lastConns) { lastConns = html; conns.innerHTML = html; }
 }
 
-function renderComponent(cid, comp) {
+function signature(comp) {
+  return [specsRev, comp.type, Object.keys(comp.sensors).join(","),
+          Object.keys(comp.controls).join(","), Object.keys(comp.params).join(",")].join("|");
+}
+
+function buildCard(cid, comp) {
   const desc = specs[cid] || {};
   const card = document.createElement("div");
   card.className = "card comp";
   card.innerHTML = `<h3>${cid}<span class="type">${comp.type}</span></h3>`;
+  const entry = { el: card, signature: signature(comp),
+                  sensors: new Map(), controls: new Map(), params: new Map() };
 
   const sTable = document.createElement("table");
   sTable.className = "sensors";
-  for (const [name, val] of Object.entries(comp.sensors)) {
+  for (const name of Object.keys(comp.sensors)) {
     const spec = (desc.sensors || {})[name] || {};
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td>${name}</td><td class="val">${fmt(val)}</td><td class="unit">${spec.unit || ""}</td>`;
+    tr.innerHTML = `<td>${name}</td><td class="val"></td><td class="unit">${spec.unit || ""}</td>`;
+    entry.sensors.set(name, tr.querySelector("td.val"));
     sTable.appendChild(tr);
   }
   card.appendChild(sTable);
 
   const ctrlBox = document.createElement("div");
   ctrlBox.className = "controls";
-  for (const [name, val] of Object.entries(comp.controls)) {
+  for (const name of Object.keys(comp.controls)) {
     const spec = (desc.controls || {})[name] || {};
-    ctrlBox.appendChild(renderControl(cid, name, val, spec));
+    const w = renderControl(cid, name, comp.controls[name], spec);
+    entry.controls.set(name, w.set);
+    ctrlBox.appendChild(w.row);
   }
   card.appendChild(ctrlBox);
 
   const det = document.createElement("details");
   det.className = "params";
   det.innerHTML = "<summary>params (internal)</summary>";
+  det.open = openParams.has(cid);
+  det.addEventListener("toggle", () => {
+    if (det.open) openParams.add(cid); else openParams.delete(cid);
+  });
   const pBox = document.createElement("div");
   pBox.className = "params-list";
-  for (const [name, val] of Object.entries(comp.params)) {
+  for (const name of Object.keys(comp.params)) {
     const spec = (desc.params || {})[name] || {};
-    pBox.appendChild(renderParam(cid, name, val, spec));
+    const w = renderParam(cid, name, comp.params[name], spec);
+    entry.params.set(name, w.set);
+    pBox.appendChild(w.row);
   }
   det.appendChild(pBox);
   card.appendChild(det);
+
+  cards.set(cid, entry);
   return card;
+}
+
+function updateCard(cid, comp) {
+  const entry = cards.get(cid);
+  if (!entry) return;
+  if (entry.signature !== signature(comp)) {    // the component changed shape: rebuild it
+    entry.el.replaceWith(buildCard(cid, comp));
+    return;
+  }
+  for (const [name, cell] of entry.sensors) {
+    const text = fmt(comp.sensors[name]);
+    if (cell.textContent !== text) cell.textContent = text;
+  }
+  for (const [name, set] of entry.controls) set(comp.controls[name]);
+  for (const [name, set] of entry.params) set(comp.params[name]);
 }
 
 function renderControl(cid, name, val, spec) {
@@ -159,6 +204,7 @@ function renderControl(cid, name, val, spec) {
   label.title = spec.description || name;
   row.appendChild(label);
 
+  let setValue;
   if (spec.kind === "bool" && spec.momentary) {
     // pulsed control: hold the button to pulse, quick click = 1s pulse
     const btn = document.createElement("button");
@@ -174,6 +220,7 @@ function renderControl(cid, name, val, spec) {
     state.className = "unit";
     state.textContent = val ? "active" : "";
     row.appendChild(state);
+    setValue = v => { state.textContent = v ? "active" : ""; };
   } else if (spec.kind === "bool") {
     const cb = document.createElement("input");
     cb.type = "checkbox";
@@ -181,6 +228,7 @@ function renderControl(cid, name, val, spec) {
     cb.addEventListener("change", () =>
       post(`/api/components/${cid}/controls/${name}`, { value: cb.checked }));
     row.appendChild(cb);
+    setValue = v => { if (document.activeElement !== cb) cb.checked = !!v; };
   } else {
     const inp = document.createElement("input");
     inp.type = spec.kind === "number" ? "number" : "text";
@@ -193,8 +241,9 @@ function renderControl(cid, name, val, spec) {
     u.className = "unit";
     u.textContent = spec.unit || "";
     row.appendChild(u);
+    setValue = v => { if (document.activeElement !== inp) inp.value = v; };
   }
-  return row;
+  return { row, set: setValue };
 }
 
 function renderParam(cid, name, val, spec) {
@@ -215,7 +264,7 @@ function renderParam(cid, name, val, spec) {
   u.className = "unit";
   u.textContent = spec.unit || "";
   row.appendChild(u);
-  return row;
+  return { row, set: v => { if (document.activeElement !== inp) inp.value = v; } };
 }
 
 // ---- chart -----------------------------------------------------------------
@@ -290,7 +339,7 @@ window.addEventListener("DOMContentLoaded", () => {
   // ?tab=components opens a specific tab (deep link; also used by the screenshot service)
   const wanted = new URLSearchParams(location.search).get("tab");
   setTab(wanted || saved, !wanted);
-  api("/api/components").then(j => { specs = j.components; }).catch(() => {});
+  api("/api/components").then(j => { specs = j.components; specsRev++; }).catch(() => {});
   refresh();
   setInterval(refresh, POLL_MS);
 });
