@@ -99,13 +99,35 @@ def test_home_assistant_route_drops_proxy_headers(caddyfile):
 
 
 def test_one_published_port_and_configurable_upstreams(manifest, compose):
-    assert '"${TB_EDGE_PORT:-8099}:80"' in compose
+    assert '"${TB_PORT:-8090}:80"' in compose
     assert compose.count("ports:") == 1
     assert "apps/edge/Caddyfile:/etc/caddy/Caddyfile:ro" in compose
     for var in ("TB_EDGE_API_UP", "TB_EDGE_SIM_UP", "TB_EDGE_HA_UP", "TB_EDGE_MQTT_UP"):
         assert var in compose
     # the reporter knows the port it publishes
-    assert manifest["ports"]["http"] == 8099
+    assert manifest["ports"]["http"] == 8090
+
+
+def test_the_edge_is_the_only_container_publishing_a_port():
+    """One published port is a property of the whole repo, not of this app."""
+    files = [ROOT / "docker-compose.yml", ROOT / "docker-compose.runtime.yml"]
+    files += sorted((ROOT / "apps").glob("*/docker-compose.yml"))
+    publishing = [f.relative_to(ROOT).as_posix() for f in files
+                  if re.search(r"^\s+ports:", f.read_text(), re.MULTILINE)]
+    assert publishing == ["apps/edge/docker-compose.yml"]
+
+
+def test_plain_localhost_is_the_whole_stack(caddyfile):
+    """The everyday door: dashboard + REST API, with /rapi and /mqtt on the paths."""
+    site = re.search(r"^http://localhost, http://127\.0\.0\.1 \{(.*?)^\}",
+                     caddyfile, re.MULTILINE | re.DOTALL)
+    assert site, "no site block for plain localhost"
+    body = site.group(1)
+    assert "handle /rapi/*" in body
+    assert "{$TB_EDGE_API_UP:thermobench-runtime:8090}" in body
+    assert "handle /mqtt*" in body
+    assert "{$TB_EDGE_MQTT_UP:mosquitto:9001}" in body
+    assert "{$TB_EDGE_SIM_UP:simulator:8080}" in body
 
 
 def test_upstream_defaults_match_the_rest_of_the_stack(manifest, caddyfile):
@@ -130,10 +152,11 @@ def test_edge_routes_are_reported(client):
     assert j["ok"] is True
     assert j["deployed"] is False                 # nothing deployed in the sandbox
     assert j["domain"] == "localhost"
-    assert j["port"] == "8099"
+    assert j["port"] == "8090"
     hosts = {r["name"]: r for r in j["hosts"]}
-    assert set(hosts) == {"api", "sim", "ha", "mqtt"}
-    assert hosts["api"]["url"] == "http://api.localhost:8099"
+    assert set(hosts) == {"@", "api", "sim", "ha", "mqtt"}
+    assert hosts["@"]["url"] == "http://localhost:8090"
+    assert hosts["api"]["url"] == "http://api.localhost:8090"
     assert hosts["api"]["host"] == "api.localhost"
     assert hosts["api"]["probe"] == "/rapi/health"
     assert "MQTT over WebSocket" in hosts["mqtt"]["what"]
@@ -141,7 +164,7 @@ def test_edge_routes_are_reported(client):
 
 def test_edge_routes_follow_the_domain_and_port(sandbox, monkeypatch):
     monkeypatch.setenv("TB_EDGE_DOMAIN", "home.arpa")
-    monkeypatch.setenv("TB_EDGE_PORT", "9000")
+    monkeypatch.setenv("TB_PORT", "9000")
     app = create_app(tb_home=sandbox, mode="offline", sim_url="http://127.0.0.1:9",
                      shot_url="")
     with app.test_client() as c:
@@ -159,8 +182,8 @@ def test_probe_is_harmless_without_containers(client):
 
 def test_apps_api_exposes_ports_and_hosts(client):
     apps = {a["name"]: a for a in client.get("/rapi/apps").get_json()["apps"]}
-    assert apps["edge"]["ports"] == {"http": 8099}
-    assert set(apps["edge"]["hosts"]) == {"api", "sim", "ha", "mqtt"}
+    assert apps["edge"]["ports"] == {"http": 8090}
+    assert set(apps["edge"]["hosts"]) == {"@", "api", "sim", "ha", "mqtt"}
     assert apps["edge"]["services"] == ["edge"]
 
 

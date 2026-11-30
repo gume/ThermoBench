@@ -174,7 +174,7 @@ def test_ha_mcp_status_offline(client):
     assert j["ok"] is True
     assert j["installed"] is False          # nothing installed in this sandbox
     assert j["transport"] == "streamable-http"
-    assert j["url"] == "http://localhost:8124/api/mcp"
+    assert j["url"] == "http://ha.localhost:8090/api/mcp"
     assert j["token_set"] is False
 
 

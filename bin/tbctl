@@ -6,7 +6,7 @@
 # TB_RUNTIME_URL at your own tunnel; it defaults to localhost, where the API is
 # unauthenticated, so never publish it.
 #
-#   TB_RUNTIME_URL=http://localhost:8091     # in config/tb.env or the environment
+#   TB_RUNTIME_URL=http://localhost:8090     # in config/tb.env or the environment
 #
 # Apps are the deployable units: `simulator` is the core app, `mqtt`,
 # `homeassistant`, `heatpumpsn`, `screenshot` and `control` are add-ons.
@@ -41,22 +41,22 @@
 #   routes                    alias of `edge status`
 #   docs                      URLs of the API documentation
 #
-# Config (config/tb.env, all optional): TB_RUNTIME_URL, TB_RUNTIME_PORT (8091),
-# TB_SIM_URL (http://localhost:TB_PORT), TB_PORT (8081), TB_EDGE_PORT (8099),
-# TB_EDGE_DOMAIN (localhost), TB_EDGE_URL (http://localhost:TB_EDGE_PORT).
+# Config (config/tb.env, all optional): TB_PORT (8090), the one published port of
+# the stack. Everything else is derived from it: the runtime API at
+# http://localhost:TB_PORT/rapi/*, the simulator at http://localhost:TB_PORT/,
+# Home Assistant at http://ha.<TB_EDGE_DOMAIN>:TB_PORT/. TB_RUNTIME_URL,
+# TB_SIM_URL and TB_EDGE_URL override one of those base URLs if you need to.
 set -euo pipefail
 
 TB_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # config/tb.env uses ":=" defaults, so real environment variables win over it
 if [ -f "$TB_HOME/config/tb.env" ]; then . "$TB_HOME/config/tb.env"; fi
-: "${TB_PORT:=8081}"
-: "${TB_RUNTIME_PORT:=8091}"
-: "${TB_RUNTIME_URL:=http://localhost:$TB_RUNTIME_PORT}"
-: "${TB_SIM_URL:=http://localhost:$TB_PORT}"
-: "${TB_EDGE_PORT:=8099}"
+: "${TB_PORT:=8090}"                    # the one published port (the edge app)
 : "${TB_EDGE_DOMAIN:=localhost}"
-: "${TB_EDGE_URL:=http://localhost:$TB_EDGE_PORT}"
+: "${TB_RUNTIME_URL:=http://localhost:$TB_PORT}"
+: "${TB_SIM_URL:=http://localhost:$TB_PORT}"
+: "${TB_EDGE_URL:=http://localhost:$TB_PORT}"
 
 RAPI="${TB_RUNTIME_URL%/}"
 SIM="${TB_SIM_URL%/}"
@@ -261,7 +261,7 @@ cmd_edge() {
     printf '%s\n' "$json"
   fi
   if command -v jq >/dev/null 2>&1 && [ "$(printf '%s' "$json" | jq -r .deployed)" = "true" ]; then
-    echo "forward port $TB_EDGE_PORT to this host and open the names above"
+    echo "forward port $TB_PORT to this host and open the names above"
   fi
 }
 
@@ -273,13 +273,17 @@ Documentation endpoints (open in a browser through your tunnel):
   scenario schema $SIM/api/scenario/schema
   component types $SIM/api/component-types
   guides          $SIM/api/guides      (index, the how-to pages)
-  runtime API     $RAPI/rapi/docs    (Swagger UI, port $TB_RUNTIME_PORT)
+  runtime API     $RAPI/rapi/docs    (Swagger UI)
                   $RAPI/rapi/openapi.json
-                  $RAPI/rapi/health  (this is the port bin/tbctl and curl use)
-  dashboard       $SIM/              (port $TB_PORT)
-  single door     $EDGE/            (port $TB_EDGE_PORT - the one a browser uses)
-                  api.$TB_EDGE_DOMAIN / sim.$TB_EDGE_DOMAIN / ha.$TB_EDGE_DOMAIN
-                  mqtt.$TB_EDGE_DOMAIN (ws)   self-check: $EDGE/rapi/edge
+                  $RAPI/rapi/health
+  dashboard       $SIM/
+                  all of the above on one port: $TB_PORT
+  single door     $EDGE/
+                  ha.$TB_EDGE_DOMAIN:$TB_PORT    Home Assistant
+                  mqtt.$TB_EDGE_DOMAIN:$TB_PORT  MQTT over WebSocket (/mqtt)
+                  sim.$TB_EDGE_DOMAIN:$TB_PORT   the dashboard under its own name
+                  api.$TB_EDGE_DOMAIN:$TB_PORT   the same API under its own name
+                  self-check: $EDGE/rapi/edge
   edge routes     bin/tbctl routes   (or $RAPI/rapi/edge)
 Markdown docs in the repo: docs/README.md (index), docs/GETTING_STARTED.md,
 docs/EDGE.md (the door, host names), docs/SIMULATION.md, docs/SCENARIO.md,

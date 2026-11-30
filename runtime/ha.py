@@ -151,11 +151,14 @@ class HaManager:
     """Drives one Home Assistant instance from inside the service folder."""
 
     def __init__(self, tb_home, url: str | None = None, port: str | int | None = None,
-                 state_path: Path | None = None, http=None, log=None,
-                 fetch=None, exec_in=None, stack_up=None):
+                 public_url: str | None = None, state_path: Path | None = None,
+                 http=None, log=None, fetch=None, exec_in=None, stack_up=None):
         self.tb_home = Path(tb_home).resolve()
-        self.port = str(port or 8124)
+        # port is the published one (the edge); url is where the runtime itself
+        # talks to Home Assistant, public_url what a client uses
+        self.port = str(port or 8090)
         self.url = (url or f"http://localhost:{self.port}").rstrip("/")
+        self.public_url = (public_url or f"http://localhost:{self.port}").rstrip("/")
         self.state_path = Path(state_path or self.tb_home / "state" / "homeassistant.json")
         self.config_dir = self.tb_home / "volumes" / "homeassistant"
         self._http = http or _urlopen_json
@@ -193,7 +196,7 @@ class HaManager:
 
     def client_id(self) -> str:
         """What HA calls this client; also the redirect URI of the login flow."""
-        return f"http://localhost:{self.port}/"
+        return self.public_url + "/"
 
     # ---- plumbing ------------------------------------------------------------
     def _call(self, method: str, path: str, body=None, auth: bool = True,
@@ -465,7 +468,7 @@ class HaManager:
         """
         if public:
             return (self._state.get("mcp_public_url")
-                    or f"http://localhost:{self.port}{MCP_PATH}")
+                    or f"{self.public_url}{MCP_PATH}")
         return self.url + MCP_PATH
 
     def mcp_check(self, token: str | None = None) -> dict:

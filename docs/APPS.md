@@ -5,13 +5,13 @@
 Everything that runs is an **app**. The runtime agent is the only thing installed
 directly on a host; apps are deployed through its API, one by one or as a set:
 
-| app | kind | containers | published port | what it is |
+| app | kind | containers | reachable at | what it is |
 |---|---|---|---|---|
-| `simulator` | core | `simulator` | `TB_PORT` = 8081 | the L1 simulation, dashboard and REST API — **deployed by default** |
-| `edge` | service | `edge` (Caddy) | `TB_EDGE_PORT` = 8099 | the single door: one port, one name per service (`api.`, `sim.`, `ha.`, `mqtt.`) — **deployed by default** ([EDGE.md](EDGE.md)) |
-| `mqtt` | service | `mosquitto` | `TB_MQTT_PORT` = 1884 | the broker the simulator, controllers and the HA bridge talk through |
+| `simulator` | core | `simulator` | `http://localhost:8090/` | the L1 simulation, dashboard and REST API — **deployed by default** |
+| `edge` | service | `edge` (Caddy) | `TB_PORT` = 8090 | the one published port: paths and host names in front of every other app — **always deployed** ([EDGE.md](EDGE.md)) |
+| `mqtt` | service | `mosquitto` | `ws://localhost:8090/mqtt` | the broker the simulator, controllers and the HA bridge talk through |
 | `heatpumpsn` | controller | `heatpumpsn` | – | ESP32 firmware emulation driving the plant over MQTT ([CONTROLLERS.md](CONTROLLERS.md)) |
-| `homeassistant` | service | `homeassistant`, `ha-bridge` | `TB_HA_PORT` = 8124 | Home Assistant + the bridge that mirrors every sensor ([HOME_ASSISTANT.md](HOME_ASSISTANT.md)) |
+| `homeassistant` | service | `homeassistant`, `ha-bridge` | `http://ha.localhost:8090/` | Home Assistant + the bridge that mirrors every sensor ([HOME_ASSISTANT.md](HOME_ASSISTANT.md)) |
 | `screenshot` | service | `screenshot` | – | headless chromium behind `GET /rapi/screenshot` |
 | `control` | service | `control` | – | a 40-line example controller over REST |
 
@@ -41,10 +41,10 @@ Deploying does four things, in order:
 The same through the API, which is what the CLI does:
 
 ```bash
-curl -s -X POST localhost:8091/rapi/deploy \
+curl -s -X POST localhost:8090/rapi/deploy \
      -H 'Content-Type: application/json' -d '{"apps": ["simulator", "mqtt", "heatpumpsn"]}'
-curl -s -X POST localhost:8091/rapi/apps/homeassistant/deploy
-curl -s localhost:8091/rapi/apps | jq '.deployed, .apps[] | {name, deployed, state}'
+curl -s -X POST localhost:8090/rapi/apps/homeassistant/deploy
+curl -s localhost:8090/rapi/apps | jq '.deployed, .apps[] | {name, deployed, state}'
 ```
 
 `POST /rapi/deploy` with no body deploys `TB_APPS` (from `config/tb.env`, default
@@ -176,11 +176,11 @@ those repositories and from the running containers, not from your dev folder.
 
 | what | default | note |
 |---|---|---|
-| the edge (one door for every service) | 8099 | `TB_EDGE_PORT`, container 80 — the only port a **browser** needs ([EDGE.md](EDGE.md)) |
-| simulator dashboard/API | 8081 | `TB_PORT`, container 8080 |
-| runtime agent | 8091 | `TB_RUNTIME_PORT`, container 8090 — the management port `bin/tbctl` and `curl` use; also reachable as `api.<domain>` on the edge |
-| MQTT broker | 1884 | `TB_MQTT_PORT`, container 1883 (1883 is often taken on the host); the edge reaches the broker's WebSocket listener on 9001 |
-| Home Assistant | 8124 | `TB_HA_PORT`, container 8123 |
+| **the published port** | **8090** | `TB_PORT`, the edge container's 80 — the only port anything publishes ([EDGE.md](EDGE.md)) |
+| simulator dashboard/API | – | not published: reached at `http://localhost:8090/` through the edge (container 8080) |
+| runtime agent | – | not published: `http://localhost:8090/rapi/*` through the edge (container 8090) |
+| MQTT broker | – | not published: `ws://localhost:8090/mqtt` through the edge (container 9001); containers use `mosquitto:1883` |
+| Home Assistant | – | not published: `http://ha.localhost:8090/` through the edge (container 8123) |
 | app containers | `<TB_STACK_PROJECT>-<service>` | e.g. `thermobench-simulator`; the compose project is `TB_STACK_PROJECT` |
 | service folder | `<service folder>` | the only place apps read/write; `volumes/` holds their data |
 | docker socket | `/var/run/docker.sock` | mounted into the runtime agent only |
@@ -192,6 +192,6 @@ those repositories and from the running containers, not from your dev folder.
 | `unknown app 'x' (known: [...])` | no `apps/x/app.json` locally and the source is not in `TB_REPO` |
 | `cannot fetch …` | the host cannot reach GitHub: push the code instead (`bin/tbctl push-api`) |
 | an app is deployed but stopped | `bin/tbctl app <n> up`, then `bin/tbctl logs <container>` |
-| `Bind for 0.0.0.0:8123 failed: port is already allocated` | host port taken; set `TB_HA_PORT` (or `TB_MQTT_PORT`, `TB_PORT`) in `config/tb.env`, then `bin/tbctl restart` |
+| `Bind for 0.0.0.0:8090 failed: port is already allocated` | the one published port is taken; set `TB_PORT` in `config/tb.env`, then `bin/tbctl restart` |
 | a container restarts in a loop | usually a missing broker (`mqtt` not deployed) or a wrong service name — `bin/tbctl logs <container>` |
 | `no app is deployed yet` | `bin/tbctl deploy` first; the agent manages what `state/apps.json` lists |

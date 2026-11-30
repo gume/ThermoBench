@@ -21,16 +21,16 @@ you ask for it:
 
 ```bash
 # 1. validate without touching the running simulation (rejected scenarios change nothing)
-curl -s -X POST "http://localhost:8081/api/scenario?run=0" \
+curl -s -X POST "http://localhost:8090/api/scenario?run=0" \
      -H 'Content-Type: text/yaml' --data-binary @my_house.yaml | jq
 
 # 2. make it the active scenario, start the clock, and keep the file for later
-curl -s -X POST "http://localhost:8081/api/scenario?run=1&save=1" \
+curl -s -X POST "http://localhost:8090/api/scenario?run=1&save=1" \
      -H 'Content-Type: text/yaml' --data-binary @my_house.yaml | jq '.components'
 
 # 3. drive it
-curl -s http://localhost:8081/api/status | jq '{name, running, sim_time}'
-curl -s http://localhost:8081/api/components/boiler1/controls | jq .controls
+curl -s http://localhost:8090/api/status | jq '{name, running, sim_time}'
+curl -s http://localhost:8090/api/components/boiler1/controls | jq .controls
 ```
 
 `?save=1` writes the upload into `scenarios/` (that is what makes it survive a container

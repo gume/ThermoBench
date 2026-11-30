@@ -20,14 +20,14 @@ New here? Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 ```
  dev machine (WSL)                    tunnel          target host (docker)
  ----------------------------------- -------------   ---------------------------------
- browser                                    8099 -->  edge (Caddy): one published port,
-   http://sim.localhost:8099/                             the Host header picks the service
-   http://api.localhost:8099/rapi/docs                    +-- api.localhost -> runtime agent
-   http://ha.localhost:8099/                              +-- sim.localhost -> simulator
-   ws://mqtt.localhost:8099/mqtt                          +-- ha.localhost  -> Home Assistant
+ browser                                    8090 -->  edge (Caddy): one published port,
+   http://sim.localhost:8090/                             the Host header picks the service
+   http://api.localhost:8090/rapi/docs                    +-- api.localhost -> runtime agent
+   http://ha.localhost:8090/                              +-- sim.localhost -> simulator
+   ws://mqtt.localhost:8090/mqtt                          +-- ha.localhost  -> Home Assistant
                                                           +-- mqtt.localhost-> broker ws:9001
- bin/tbctl                                  8091 -->  runtime agent   /rapi/*
-   deploy, apps, logs, test, routes         8081 -->  simulator       /api/*
+ bin/tbctl                                  8090 -->  runtime agent   /rapi/*
+   deploy, apps, logs, test, routes         8090 -->  simulator       /api/*
    push-api (code as tar over HTTP)
 ```
 
@@ -84,16 +84,16 @@ runtime refuses to install without docker rather than improvising a python setup
 ```bash
 mkdir -p /opt/thermobench && cd /opt/thermobench
 curl -sL https://raw.githubusercontent.com/gume/ThermoBench/main/install.sh | sh
-#   -> checks docker, installs the runtime agent only, API on :8091
+#   -> checks docker, installs the runtime agent only, API on :8090
 bin/tbctl deploy          # fetch + build + start the default set (simulator + edge)
-# through the door (forward 8099):  http://sim.localhost:8099/   http://api.localhost:8099/rapi/docs
-# plain ports (forward 8081/8091):  http://localhost:8081/       http://localhost:8091/rapi/health
+# through the door (forward 8090):  http://sim.localhost:8090/   http://api.localhost:8090/rapi/docs
+# plain ports (forward 8090/8090):  http://localhost:8090/       http://localhost:8090/rapi/health
 bin/tbctl apps            # what is available, what is deployed, what runs
 bin/tbctl stop            # down/stop: stop the apps, the agent keeps running
 ```
 
 From another machine: point `TB_RUNTIME_URL` at your tunnel
-(`TB_RUNTIME_URL=http://localhost:8091 bin/tbctl deploy`) — `bin/tbctl` never runs
+(`TB_RUNTIME_URL=http://localhost:8090 bin/tbctl deploy`) — `bin/tbctl` never runs
 docker itself, it only calls the API.
 
 Headless run without the web server:
@@ -113,32 +113,27 @@ In short:
 #    refuses the home root ~):
 mkdir -p /opt/thermobench && cd /opt/thermobench
 curl -sL https://raw.githubusercontent.com/gume/ThermoBench/main/install.sh | sh
-#    -> checks docker, copies only runtime/ + bin/tbctl + docs/, starts the agent
-#       (:8091). Nothing else: no simulator, no git, no python on the host
-#    -> if a default port is taken there, set TB_PORT/TB_RUNTIME_PORT in
-#       /opt/thermobench/config/tb.env and run: bin/tbctl restart
+#    -> checks docker, copies runtime/ + bin/tbctl + docs/, starts the agent and
+#       deploys the default apps (the simulator and the edge, which publishes the
+#       one port). No git, no python, no per-app ports on the host
+#    -> if 8090 is taken there, set TB_PORT in /opt/thermobench/config/tb.env and
+#       run the installer again
 
-# 2. open the tunnel. Two ports, two jobs: 8091 is the runtime API that bin/tbctl and
-#    curl use (it exists before any app and cannot be replaced by the door), 8099 is
-#    the edge, the one port a browser needs (it picks the service by Host name). The
-#    API is unauthenticated, so keep the tunnel on localhost and never publish it:
-ssh -N -L 8091:localhost:8091 -L 8099:localhost:8099 user@<remote-ip>
-#    browser, through the door:
-#       http://sim.localhost:8099/          dashboard
-#       http://api.localhost:8099/rapi/docs runtime API
-#       http://ha.localhost:8099/           Home Assistant
-#       ws://mqtt.localhost:8099/mqtt       MQTT over WebSocket
-#    (8090 is the agent inside its container and 80 is Caddy's: never forwarded.
-#     The plain per-app ports 8081/8124 still exist if you prefer them:
-#     ssh -N -L 8081:localhost:8081 -L 8124:localhost:8124 ...)
+# 2. open the tunnel — one port, because the whole stack is on one:
+ssh -N -L 8090:localhost:8090 user@<remote-ip>
+#       http://localhost:8090/              dashboard + simulator REST API
+#       http://localhost:8090/rapi/docs     runtime API
+#       http://localhost:8090/mqtt          MQTT over WebSocket
+#       http://ha.localhost:8090/           Home Assistant
+#    Nothing on that port is authenticated, so keep the tunnel on localhost.
 
 # 3. on the dev machine, point tbctl at that tunnel — this is the only channel
 #    it ever uses (no ssh, no rsync):
-echo 'TB_RUNTIME_URL=http://localhost:8091' >> config/tb.env
+echo 'TB_RUNTIME_URL=http://localhost:8090' >> config/tb.env
 bin/tbctl deploy                      # fetch + build + start the default apps
 bin/tbctl apps                        # what is deployed, what runs
 bin/tbctl routes                      # the single door: one URL per service
-curl -s http://localhost:8081/api/status        # or: http://api.localhost:8099/rapi/health
+curl -s http://localhost:8090/api/status        # or: http://api.localhost:8090/rapi/health
 ```
 
 Everything the runtime manager does is one `/rapi/*` request, so anything that
@@ -156,7 +151,7 @@ machine and the target.
 
 ## Running the simulation
 
-- Dashboard: `http://<host>:8081/` — auto-generated **scenario diagram** (SVG:
+- Dashboard: `http://<host>:8090/` — auto-generated **scenario diagram** (SVG:
   boiler on top, one column per hydraulic circuit with forward/return lines,
   pumps, mixers, radiators, floor pipes, rooms and AC units, live values on the
   units), component cards with live sensors, control widgets (toggles, setpoints,
@@ -256,10 +251,10 @@ Register it by importing the Python module that defines it before loading the sc
 `thermobench/components/__init__.py`), then use `type: heatpump` in the scenario.
 Unknown types and bad connections are rejected at load time with clear errors.
 
-## Runtime API (`/rapi/*`, served by the runtime agent on port `TB_RUNTIME_PORT` = 8091)
+## Runtime API (`/rapi/*`, reached at `http://localhost:$TB_PORT/rapi`)
 
-Reachable on the target host directly, or from the dev machine through the tunnel
-as `http://localhost:8091/rapi/...`. All file paths are confined to the service
+Served by the runtime agent, but published by the edge: from your machine it is
+`http://localhost:8090/rapi/...` (Swagger at `/rapi/docs`). All file paths are confined to the service
 folder (path traversal is rejected with 403).
 
 | endpoint | description |
@@ -355,7 +350,7 @@ alongside `rad_living`, with its own thermostat and no link to the controller:
 # on the runtime host: deploy the apps the controller needs
 bin/tbctl deploy simulator mqtt heatpumpsn
 # switch the simulator to the controller-driven scenario
-curl -s -X POST "http://localhost:8081/api/scenario?run=1&save=1" \
+curl -s -X POST "http://localhost:8090/api/scenario?run=1&save=1" \
      -H 'Content-Type: text/yaml' --data-binary @scenarios/heatpumpsn_house.yaml
 ```
 
@@ -367,21 +362,21 @@ Details, the full topic table and the list of emulated firmware rules:
 Deploy them on the target, e.g. `bin/tbctl deploy mqtt screenshot`,
 then restart (`POST /rapi/restart` or `bin/tbctl restart`).
 
-- **mqtt** — mosquitto broker on host port `TB_MQTT_PORT` (default 1884; 1883 is often
-  already taken); the simulator then publishes sensors and subscribes to control
-  topics automatically (service name `mosquitto`). If the target already runs an
-  MQTT broker on the host (e.g. on 1883), skip this app and set
-  `TB_MQTT_HOST=172.17.0.1` (docker bridge gateway = the host) in `config/tb.env`
-  instead — the simulator will use the host's broker.
-- **edge** — the single door ([docs/EDGE.md](docs/EDGE.md)): Caddy on one published port
-  (`TB_EDGE_PORT`, default 8099) that picks the service by Host name — `api.`, `sim.`,
-  `ha.` and `mqtt.` (WebSocket) — so one forwarded port serves every browser tab. The
-  management port 8091 stays separate: that is what `bin/tbctl` uses. Deployed by
-  default; inside the stack containers keep using service names.
+- **mqtt** — mosquitto broker. It publishes no port: containers use
+  `mosquitto:1883`, clients use the broker's WebSocket on the door
+  (`ws://localhost:8090/mqtt`). The simulator then publishes sensors and subscribes
+  to control topics automatically. If the target already runs an MQTT broker of its
+  own, skip this app and point the simulator at it with `TB_MQTT_HOST`.
+- **edge** — the one published port ([docs/EDGE.md](docs/EDGE.md)): Caddy listens on
+  `TB_PORT` (default 8090) and decides by path on plain `localhost` (`/rapi/*` the
+  runtime API, `/mqtt` the broker, everything else the simulator) or by host name
+  (`ha.`, `mqtt.`, `sim.`, `api.`). It is always deployed — without it nothing
+  outside can reach the API — and `down` leaves it running. Inside the stack,
+  containers keep using service names.
 - **control** — demo control logic: a thermostat that reads the room sensor and drives
   the boiler setpoint over the REST API.
-- **homeassistant** — Home Assistant (latest release image) on host port `TB_HA_PORT`
-  (default 8124; 8123 is often already taken by a host-level HA), config in
+- **homeassistant** — Home Assistant (latest release image), reached at
+  `http://ha.localhost:8090/` through the door; it publishes no port of its own, config in
   `volumes/homeassistant/`, plus a bridge that mirrors every simulated sensor and
   control into HA over MQTT discovery. Onboarding, tokens and the integration scripts
   (MQTT, the HeatpumpsN blueprint, the bridge) are driven through `POST /rapi/ha/...`,
@@ -405,7 +400,7 @@ the image and bind-mounted), so tests run on the target, not on the dev machine:
 ```bash
 bin/tbctl test                   # remote mode: POST /rapi/test, pytest in the container
 bin/tbctl test "-q -k controller"   # extra args narrow the run
-curl -s -X POST "http://localhost:8091/rapi/test?args=-q"   # same thing without tbctl
+curl -s -X POST "http://localhost:8090/rapi/test?args=-q"   # same thing without tbctl
 ```
 
 Expected: every test passing (`... passed, 0 failed`) — components, engine, scenario validation, REST API, MQTT mapping
@@ -426,17 +421,14 @@ bin/api-smoke.sh --list     # print the curl calls without running them
 
 | var | default | meaning |
 |---|---|---|
-| `TB_RUNTIME_URL` | empty | runtime API base URL, e.g. `http://localhost:8091` through your tunnel. Set = remote mode (HTTP only); empty = manage this machine |
-| `TB_SIM_URL` | `http://localhost:$TB_PORT` | where `tbctl api` / `tbctl shot` find the simulator |
-| `TB_PORT` | 8081 | published port of the simulator dashboard/API (8080 is often taken — check `ss -tln` on the target) |
-| `TB_RUNTIME_PORT` | 8091 | published port of the runtime agent (`/rapi/*`) — only needed if you forward the plain ports |
-| `TB_EDGE_PORT` | 8099 | **the single door** (`apps/edge`): one published port for the whole stack — tunnel this one |
-| `TB_EDGE_DOMAIN` | `localhost` | name suffix the edge routes on: `api.`, `sim.`, `ha.`, `mqtt.` + this |
+| `TB_RUNTIME_URL` | empty | runtime API base URL, e.g. `http://localhost:8090` through your tunnel. Set = remote mode (HTTP only); empty = manage this machine |
+| `TB_SIM_URL` | `http://localhost:$TB_PORT` | where `tbctl api` / `tbctl shot` find the simulator (the same one port) |
+| `TB_PORT` | 8090 | **the** published port (the edge): dashboard, `/rapi/*`, `/mqtt` and the named routes all use it — tunnel this one |
+| `TB_EDGE_DOMAIN` | `localhost` | name suffix of the named routes: `ha.`, `mqtt.`, `sim.`, `api.` + this |
 | `TB_SCENARIO` | `scenarios/demo_house.yaml` | scenario file inside the folder |
 | `TB_APPS` | `simulator` | apps `POST /rapi/deploy` deploys when the body names none |
 | `TB_EXTRA_REPOS` | empty | extra app repositories searched for `apps/<name>/app.json` |
-| `TB_MQTT_PORT` / `TB_HA_PORT` | 1884 / 8124 | app host ports (host-level services often use 1883/8123) |
-| `TB_MQTT_HOST` | empty | broker for the simulator's MQTT bridge; `172.17.0.1` = the host's own broker |
+| `TB_MQTT_HOST` | empty | broker for the simulator's MQTT bridge; empty = the `mqtt` app on the compose network |
 | `TB_HA_IMAGE` | `ghcr.io/home-assistant/home-assistant:stable` | pin a Home Assistant release instead of following `stable` |
 | `TZ` | `UTC` | time zone of the Home Assistant container |
 | `TB_AUTOSTART` | `0` | `1` starts the live clock together with the container |
@@ -453,5 +445,5 @@ bin/api-smoke.sh --list     # print the curl calls without running them
 - Nothing is installed on any host OS: docker images contain every dependency, and
   a virtualenv is not used at all.
 - The runtime agent manages docker via the mounted `/var/run/docker.sock` (docker
-  mode only). Firewall `TB_RUNTIME_PORT` on the target; access it through the
-  tunnel from the dev machine.
+  mode only). Only one port (8090) is published, and nothing on it is
+  authenticated: keep it on a tunnel, never expose it.

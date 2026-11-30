@@ -11,8 +11,8 @@ and mixing them up is the usual source of confusion:
 | **container** | the process that serves dashboard + API | `bin/tbctl up` (docker) — once per host/boot |
 | **simulation** | the clock that advances the plant | `POST /api/sim/start` (or the dashboard button) — as often as you like |
 
-The dashboard is `http://sim.localhost:8099/` through the edge app (one tunnel
-forward, [EDGE.md](EDGE.md)) or `http://localhost:8081/` on the plain port. The
+The dashboard is `http://sim.localhost:8090/` through the edge app (one tunnel
+forward, [EDGE.md](EDGE.md)) or `http://localhost:8090/` on the plain port. The
 `curl` examples here use the plain port; add `-H 'Host: sim.localhost'` and switch
 the port to reach the same API through the door.
 
@@ -24,16 +24,16 @@ works: you can inspect the plant before a single step has run.
 
 ```bash
 # is anything running, and what?
-curl -s http://localhost:8081/api/status | jq
+curl -s http://localhost:8090/api/status | jq
 # {"ok":true,"name":"heatpumpsn_house","running":true,"sim_time":196.0,"dt":2.0,
 #  "tick_interval":2.0,"components":18,"connections":37}
 
-curl -X POST http://localhost:8081/api/sim/start          # start / resume live mode
-curl -X POST http://localhost:8081/api/sim/stop           # freeze the clock, keep the state
-curl -X POST http://localhost:8081/api/sim/restart        # reload the scenario file, reset to t=0
-curl -X POST http://localhost:8081/api/sim/restart -H 'Content-Type: application/json' \
+curl -X POST http://localhost:8090/api/sim/start          # start / resume live mode
+curl -X POST http://localhost:8090/api/sim/stop           # freeze the clock, keep the state
+curl -X POST http://localhost:8090/api/sim/restart        # reload the scenario file, reset to t=0
+curl -X POST http://localhost:8090/api/sim/restart -H 'Content-Type: application/json' \
      -d '{"run":true}'                                    # ... and start running again
-curl -X POST http://localhost:8081/api/sim/step -H 'Content-Type: application/json' \
+curl -X POST http://localhost:8090/api/sim/step -H 'Content-Type: application/json' \
      -d '{"steps":10}'                                    # advance exactly 10 steps
 ```
 
@@ -94,7 +94,7 @@ setting).
 
 ## The dashboard
 
-`http://localhost:8081/` (through your tunnel) has four tabs:
+`http://localhost:8090/` (through your tunnel) has four tabs:
 
 | tab | content |
 |---|---|
@@ -139,7 +139,7 @@ bin/tbctl rapi 'exec' -X POST -H 'Content-Type: application/json' \
 folder, `GET /rapi/file?path=…&download=1` reads a file, and `GET /rapi/screenshot?url=…`
 renders a page — all confined to the service folder. Full list:
 [GETTING_STARTED.md §6](GETTING_STARTED.md#6-debug-info-files-and-screenshots-via-the-runtime-api)
-and [README](../README.md#runtime-api-rapi-served-by-the-runtime-agent-on-port-tb_runtime_port--8091).
+and [README](../README.md#runtime-api-rapi-served-by-the-runtime-agent-on-port-tb_runtime_port--8090).
 
 ## Autostart
 

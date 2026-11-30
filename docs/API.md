@@ -7,9 +7,9 @@ The simulator API is documented live: `GET /docs` (Swagger UI), `GET /api/openap
 same story as a sequence of `curl` calls, against the tunnel.
 
 ```bash
-API=http://localhost:8081/api                        # plain port (forward 8081)
-# through the single door instead, with no extra forward: port 8099 + the header
-#   curl -H 'Host: sim.localhost' http://localhost:8099/api/status
+API=http://localhost:8090/api                        # plain port (forward 8090)
+# through the single door instead, with no extra forward: port 8090 + the header
+#   curl -H 'Host: sim.localhost' http://localhost:8090/api/status
 ```
 
 `curl` and `getent` do not resolve `*.localhost`, so the door needs the Host header
@@ -137,8 +137,8 @@ curl -s $API/state | jq '.components.room1.sensors.temperature'
 curl -s $API/history | jq '.series["room1.temperature"] | .[-1]'
 curl -s $API/diagram | jq '.columns'          # layout data
 curl -s $API/diagram.svg > plan.svg           # schematic with live values
-open http://sim.localhost:8099/              # dashboard (browser: the door resolves)
-open http://localhost:8081/                  # the same, plain port
+open http://sim.localhost:8090/              # dashboard (browser: the door resolves)
+open http://localhost:8090/                  # the same, plain port
 ```
 
 ## MQTT
@@ -187,7 +187,7 @@ A controller that speaks REST instead of MQTT uses exactly the calls above, and 
 announce itself to the runtime agent so the stack knows it is there:
 
 ```bash
-RAPI=http://localhost:8091/rapi
+RAPI=http://localhost:8090/rapi
 curl -s -X POST $RAPI/apps/register -H 'Content-Type: application/json' \
      -d '{"name": "my_controller", "kind": "controller", "url": "http://10.0.0.5:8080"}'
 curl -s $RAPI/apps | jq '.external'    # listed while the heartbeat is < 120 s old
@@ -241,11 +241,11 @@ response, and prints a pass/fail line per operation:
 ```bash
 bin/api-smoke.sh              # reads, build, restart, simulation control, the door
 bin/api-smoke.sh --full       # + POST /rapi/down then /rapi/up (whole stack cycle)
-                              # the edge section is skipped when TB_EDGE_PORT is not
+                              # the edge section is skipped when the door is not reachable
                               # forwarded; it prints "skip" instead of failing
 bin/api-smoke.sh --list       # print the curl calls, run nothing
 
-TB_SIM_URL=http://localhost:8081 TB_RUNTIME_URL=http://localhost:8091 bin/api-smoke.sh
+TB_SIM_URL=http://localhost:8090 TB_RUNTIME_URL=http://localhost:8090 bin/api-smoke.sh
 ```
 
 It is idempotent — it cleans up the files it uploads, unregisters the controller it

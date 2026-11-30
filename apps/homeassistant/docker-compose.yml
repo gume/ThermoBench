@@ -1,9 +1,11 @@
 # App: Home Assistant, profile "homeassistant".
 #
 #   bin/tbctl deploy homeassistant          # deploys mqtt first (depends_on)
-#   curl -X POST localhost:8091/rapi/ha/onboard            # create the owner + token
-#   curl -X POST localhost:8091/rapi/ha/scripts/mqtt       # add the MQTT integration
-#   curl -X POST localhost:8091/rapi/ha/scripts/heatpumpsn # install the HeatpumpsN blueprint
+#   curl -X POST localhost:8090/rapi/ha/onboard            # create the owner + token
+#   curl -X POST localhost:8090/rapi/ha/scripts/mqtt       # add the MQTT integration
+#   curl -X POST localhost:8090/rapi/ha/scripts/heatpumpsn # install the HeatpumpsN blueprint
+#
+# It publishes no port: it is reached at http://ha.localhost:8090/ through the edge.
 #
 # Home Assistant keeps its configuration in ./volumes/homeassistant (inside the
 # service folder, git-ignored). Nothing is installed on the host.
@@ -16,8 +18,6 @@ services:
     container_name: ${TB_STACK_PROJECT:-thermobench}-ha
     profiles: ["homeassistant"]
     restart: unless-stopped
-    ports:
-      - "${TB_HA_PORT:-8124}:8123"   # host port TB_HA_PORT -> container 8123
     volumes:
       - ./volumes/homeassistant:/config
     environment:

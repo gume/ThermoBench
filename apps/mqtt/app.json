@@ -7,6 +7,5 @@
   "services": ["mosquitto"],
   "files": [],
   "depends_on": [],
-  "default": false,
-  "ports": {"mqtt": 1884}
+  "default": false
 }

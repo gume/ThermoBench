@@ -64,6 +64,9 @@ except ImportError:                     # run as a script: python3 runtime/agent
 DEFAULT_TB_HOME = Path(__file__).resolve().parents[1]
 # `edge` is the single door (apps/edge): one port, routed by Host header
 DEFAULT_APPS = ("simulator", "edge")
+# the app that publishes the only host port: it is deployed and kept running
+# unconditionally, so that a client can always reach this API
+EDGE_APP = "edge"
 HEARTBEAT_TTL_S = 120.0
 
 
@@ -106,9 +109,10 @@ if (window.SwaggerUIBundle) {{
 AGENT_DESCRIPTION = """
 # ThermoBench runtime agent (L0)
 
-The one container the target host gets from `install.sh`. The dev machine reaches it
-through a tunnel (e.g. `ssh -L 8091:localhost:8091 <host>`), so `localhost:8091` is
-enough; the API is unauthenticated, keep it on localhost.
+One of the two containers `install.sh` puts on the target host (this one and the
+edge). It publishes no port itself: the dev machine reaches it through the single
+forwarded port, e.g. `ssh -L 8090:localhost:8090 <host>` then
+`curl localhost:8090/rapi/health`. The API is unauthenticated, keep it on localhost.
 
 What it does:
 
@@ -217,13 +221,15 @@ def agent_spec(tb_home, mode: str) -> dict:
             "/rapi/edge": {"get": {
                 "tags": ["edge"],
                 "summary": "The single door: host-based routes",
-                "description": "One published port (`TB_EDGE_PORT`) with a service per "
-                               "Host name: `api.<domain>` the runtime API, `sim.<domain>` "
-                               "the dashboard and REST API, `ha.<domain>` Home Assistant, "
-                               "`mqtt.<domain>` MQTT over WebSocket. The list comes from "
-                               "`apps/edge/app.json`; the routing itself is the Caddyfile "
-                               "next to it. Container-to-container traffic never comes "
-                               "through here.",
+                "description": "One published port (`TB_PORT`) for the whole stack. On "
+                               "plain `localhost` the path decides: `/rapi/*` is this "
+                               "runtime API, `/mqtt` the broker's WebSocket, everything "
+                               "else the simulator. The named routes (`@` for plain "
+                               "names, plus `api.`, `sim.`, `ha.` and `mqtt.` + "
+                               "`TB_EDGE_DOMAIN`) select one service each. The list comes "
+                               "from `apps/edge/app.json`; the routing itself is the "
+                               "Caddyfile next to it. Container-to-container traffic never "
+                               "comes through here.",
                 "parameters": [q("probe", "1 = ask the edge for every route (Host header) "
                                           "and report the status code")],
                 "responses": {"200": o("domain, port, url and one entry per host")}}},
@@ -449,13 +455,13 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
     app = Flask("thermobench-runtime")
     app.config["TB_HOME"] = Path(tb_home or os.environ.get("TB_HOME") or DEFAULT_TB_HOME).resolve()
     app.config["MODE"] = mode or _detect_mode()
+    # the one published port of the stack: it belongs to the edge app, and it is
+    # the only address a client needs (dashboard, /rapi/* API, /mqtt, and the
+    # named routes ha./sim./api. + TB_EDGE_DOMAIN)
+    app.config["TB_PORT"] = os.environ.get("TB_PORT", "8090")
     app.config["SIM_URL"] = (sim_url or os.environ.get("SIM_URL")
-                             or f"http://localhost:{os.environ.get('TB_PORT', '8081')}")
+                             or f"http://localhost:{app.config['TB_PORT']}")
     app.config["SHOT_URL"] = shot_url if shot_url is not None else os.environ.get("SHOT_URL", "")
-    app.config["TB_PORT"] = os.environ.get("TB_PORT", "8081")
-    app.config["HA_PORT"] = os.environ.get("TB_HA_PORT", "8124")
-    # the single door (apps/edge): one published port, names like api.<domain>
-    app.config["EDGE_PORT"] = os.environ.get("TB_EDGE_PORT", "8099")
     app.config["EDGE_DOMAIN"] = (os.environ.get("TB_EDGE_DOMAIN") or "localhost").strip(".")
     app.config["REPO"] = os.environ.get("TB_REPO", "")
     app.config["BRANCH"] = os.environ.get("TB_BRANCH", "main")
@@ -467,7 +473,7 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
     # published port instead
     app.config["HA_URL"] = (os.environ.get("HA_URL")
                             or ("http://homeassistant:8123" if app.config["MODE"] == "docker"
-                                else f"http://localhost:{app.config['HA_PORT']}"))
+                                else "http://localhost:8123"))
     app.config["MAX_TEXT_BYTES"] = 2 * 1024 * 1024
     # container name of this agent, used by POST /rapi/restart-agent
     app.config["AGENT_CONTAINER"] = os.environ.get("TB_AGENT_CONTAINER",
@@ -985,9 +991,9 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
 
     # ---- the single door (edge app) ---------------------------------------------
     def edge_url_for(sub: str) -> str:
-        """Public URL of one edge route, e.g. http://api.localhost:8099."""
+        """Public URL of one edge route, e.g. http://api.localhost:8090."""
         domain = app.config["EDGE_DOMAIN"]
-        port = str(app.config["EDGE_PORT"])
+        port = str(app.config["TB_PORT"])
         host = domain if sub in ("", "@") else f"{sub}.{domain}"
         return f"http://{host}:{port}" if port not in ("", "80") else f"http://{host}"
 
@@ -1028,7 +1034,7 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
                 route["status"] = edge_probe(route["host"], str(route["probe"]))
             routes.append(route)
         return {"ok": True, "deployed": deployed, "running": running,
-                "domain": app.config["EDGE_DOMAIN"], "port": str(app.config["EDGE_PORT"]),
+                "domain": app.config["EDGE_DOMAIN"], "port": str(app.config["TB_PORT"]),
                 "url": edge_url_for(""), "hosts": routes}
 
     # ---- agent info ------------------------------------------------------------
@@ -1104,12 +1110,18 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
 
     @app.post("/rapi/down")
     def down():
-        """Stop the apps. The agent is a separate compose project, so it stays up."""
+        """Stop the apps.
+
+        The agent is a separate compose project, so it stays up — and so does the
+        edge, which publishes the only host port: stopping it would take away the
+        very API that could start the stack again.
+        """
         if app.config["MODE"] != "docker":
             return err("the stack needs docker; the agent runs in offline mode", 503)
-        names = stack_services()
+        names = [n for n in stack_services() if n != EDGE_APP]
         r = dc("stop", *names) if names else dc("stop")
-        return jsonify({"ok": r.returncode == 0, "services": names, "output": r.text})
+        return jsonify({"ok": r.returncode == 0, "services": names,
+                        "kept_running": [EDGE_APP], "output": r.text})
 
     @app.post("/rapi/restart")
     def restart():
@@ -1208,6 +1220,9 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
             return err(f"unknown app '{name}'", 404)
         if name not in deployed_apps():
             return err(f"app '{name}' is not deployed", 409)
+        if name == EDGE_APP:
+            return err("the edge publishes the only host port; stopping it would cut "
+                       "off this API. Reload it instead: POST /rapi/edge/reload", 409)
         if app.config["MODE"] != "docker":
             return err("apps need docker; the agent runs in offline mode", 503)
         r = dc("stop", *app_services(name), timeout=300)
@@ -1245,6 +1260,11 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
         wanted = body.get("apps") or app.config["DEFAULT_APPS"]
         if isinstance(wanted, str):
             wanted = wanted.split()
+        wanted = [str(a) for a in wanted]
+        # the edge owns the only published port: without it nothing outside can
+        # reach this API any more, so it is deployed with everything else
+        if EDGE_APP not in wanted:
+            wanted.append(EDGE_APP)
         build = body.get("build", True)
         refresh = body.get("refresh", False)
         results = []
@@ -1274,7 +1294,8 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
         r = dc("exec", "-T", *opts, service, *argv, timeout=180)
         return r.returncode, (r.stdout or "") + (r.stderr or "")
 
-    HA = HaManager(TB_HOME, url=app.config["HA_URL"], port=app.config["HA_PORT"],
+    HA = HaManager(TB_HOME, url=app.config["HA_URL"], port=app.config["TB_PORT"],
+                   public_url=f"http://ha.{app.config['EDGE_DOMAIN']}:{app.config['TB_PORT']}",
                    log=lambda m: print(f"[runtime-agent] {m}", flush=True),
                    exec_in=ha_exec, stack_up=ha_stack_up)
 
@@ -1507,7 +1528,7 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
 
 
 def main() -> int:
-    port = int(os.environ.get("RUNTIME_PORT", "8091"))
+    port = int(os.environ.get("RUNTIME_PORT", "8090"))
     app = create_app()
     print(f"[runtime-agent] mode={app.config['MODE']} tb_home={app.config['TB_HOME']} "
           f"apps={app.config['DEFAULT_APPS']} listening on 0.0.0.0:{port}", flush=True)

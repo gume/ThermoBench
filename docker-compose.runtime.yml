@@ -6,12 +6,16 @@
 #
 #   ./install.sh                 # or, with TB_HOST_DIR set to this folder:
 #                                #   docker compose -f docker-compose.runtime.yml up -d --build
-#   curl -s localhost:8091/rapi/health
+#
+# This container publishes NO host port. The single published port of the stack
+# belongs to the edge app (apps/edge), which is why install.sh deploys it: the
+# agent is reached on the compose network as thermobench-runtime:8090, and from
+# your machine as http://localhost:8090/rapi/* through that door.
 #
 # Everything else (the simulator, MQTT, Home Assistant, HeatpumpsN, screenshots)
 # is an app deployed through the API:
 #
-#   curl -X POST localhost:8091/rapi/deploy -d '{"apps":["simulator"]}'
+#   curl -X POST localhost:8090/rapi/deploy -d '{"apps":["simulator"]}'
 # project and container name: one agent per host by default. A second install on
 # the same host sets TB_RUNTIME_PROJECT/TB_AGENT_CONTAINER (install.sh tells you).
 name: ${TB_RUNTIME_PROJECT:-thermobench-runtime}
@@ -24,8 +28,6 @@ services:
     image: thermobench/runtime:latest
     container_name: ${TB_AGENT_CONTAINER:-thermobench-runtime}
     restart: unless-stopped
-    ports:
-      - "${TB_RUNTIME_PORT:-8091}:8090"   # host port TB_RUNTIME_PORT -> container 8090
     volumes:
       - .:/srv/thermobench                 # the service folder (the agent confines itself to it)
       # the same folder under its host path. compose runs with the host directory as
@@ -44,22 +46,19 @@ services:
       # where app sources come from when they are not in the service folder yet
       TB_REPO: ${TB_REPO:-https://github.com/gume/ThermoBench.git}
       TB_BRANCH: ${TB_BRANCH:-main}
-      TB_PORT: ${TB_PORT:-8081}
+      # the one published port of the stack (owned by the edge app) and the name
+      # suffix its other routes use, e.g. ha.<domain>:<TB_PORT>
+      TB_PORT: ${TB_PORT:-8090}
+      TB_EDGE_DOMAIN: ${TB_EDGE_DOMAIN:-localhost}
       # compose project of the app stack; containers are named <project>-<service>
       TB_STACK_PROJECT: ${TB_STACK_PROJECT:-thermobench}
-      # the single door (apps/edge): its published port, the name suffix, and the
-      # upstream of the runtime API as the edge sees it
-      TB_EDGE_PORT: ${TB_EDGE_PORT:-8099}
-      TB_EDGE_DOMAIN: ${TB_EDGE_DOMAIN:-localhost}
       TB_EDGE_API_UP: ${TB_AGENT_CONTAINER:-thermobench-runtime}:8090
       # default scenario of the simulator app, and the ports of the add-on apps;
       # the agent passes its own environment on to every compose call
       TB_SCENARIO: ${TB_SCENARIO:-}
       TB_MQTT_HOST: ${TB_MQTT_HOST:-}
-      TB_MQTT_PORT: ${TB_MQTT_PORT:-}
       SIM_URL: http://simulator:8080
       SHOT_URL: ${SHOT_URL:-http://screenshot:8080/shot}
-      TB_HA_PORT: ${TB_HA_PORT:-8124}
       HA_URL: ${HA_URL:-http://homeassistant:8123}
     # run the agent from the mounted service folder so code pushes take effect on
     # restart without rebuilding this image

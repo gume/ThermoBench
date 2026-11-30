@@ -8,8 +8,9 @@
   "files": [],
   "depends_on": [],
   "default": true,
-  "ports": {"http": 8099},
+  "ports": {"http": 8090},
   "hosts": {
+    "@": {"what": "everything on plain localhost: the dashboard and the simulator REST API, with /rapi/* the runtime API (also /mqtt for the broker's WebSocket)", "probe": "/api/status"},
     "api": {"what": "runtime API (/rapi/*, Swagger UI at /rapi/docs)", "probe": "/rapi/health"},
     "sim": {"what": "simulator dashboard and REST API", "probe": "/api/status"},
     "ha": {"what": "Home Assistant (also its websocket API)", "probe": "/manifest.json"},

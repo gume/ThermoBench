@@ -1,23 +1,28 @@
-# ThermoBench edge — one port in, every service behind it.
+# ThermoBench edge — the only published port of the stack.
 #
-# The site is chosen by the Host header, which is what makes a single forwarded
-# ssh port enough:
+# One port for everything. Plain localhost is the everyday door: the dashboard and
+# the simulator REST API, with /rapi/* going to the runtime API and /mqtt to the
+# broker's WebSocket. The named routes exist for the services that cannot share a
+# path space with the dashboard:
 #
-#   ssh -N -L 8099:localhost:8099 <host>
-#   http://api.localhost:8099/rapi/health      runtime API
-#   http://sim.localhost:8099/                 dashboard + REST API
-#   http://ha.localhost:8099/                  Home Assistant
-#   ws://mqtt.localhost:8099/mqtt              MQTT over WebSocket
+#   ssh -N -L 8090:localhost:8090 <host>
+#   http://localhost:8090/                 dashboard + simulator REST API
+#   http://localhost:8090/rapi/health      runtime API (Swagger at /rapi/docs)
+#   http://localhost:8090/mqtt             MQTT over WebSocket (subprotocol mqtt)
+#   http://ha.localhost:8090/              Home Assistant
+#   http://sim.localhost:8090/             the simulator under its own name
+#   http://api.localhost:8090/rapi/health  the runtime API under its own name
 #
 # Internal traffic does not come through here: containers keep talking to
 # simulator:8080, mosquitto:1883, homeassistant:8123 on the compose network.
 #
 # Everything is configurable per install (config/tb.env):
-#   TB_EDGE_DOMAIN   localhost           the suffix of every name
-#   TB_EDGE_API_UP   thermobench-runtime:8090
-#   TB_EDGE_SIM_UP   simulator:8080
-#   TB_EDGE_HA_UP    homeassistant:8123
-#   TB_EDGE_MQTT_UP  mosquitto:9001
+#   TB_PORT         8090                    the published port
+#   TB_EDGE_DOMAIN  localhost               the suffix of every named route
+#   TB_EDGE_API_UP  thermobench-runtime:8090
+#   TB_EDGE_SIM_UP  simulator:8080
+#   TB_EDGE_HA_UP   homeassistant:8123
+#   TB_EDGE_MQTT_UP mosquitto:9001
 {
 	# reload without a restart (the socket is inside the container, never published):
 	#   bin/tbctl edge reload
@@ -27,12 +32,26 @@
 	auto_https off
 }
 
-# Runtime API: /rapi/* and the Swagger UI at /rapi/docs.
+# The everyday door. Two writers, one port: the runtime API owns /rapi/*, the
+# broker owns /mqtt, everything else is the simulator (dashboard, REST API,
+# scenario upload, OpenAPI, guides).
+http://localhost, http://127.0.0.1 {
+	handle /rapi/* {
+		reverse_proxy {$TB_EDGE_API_UP:thermobench-runtime:8090}
+	}
+	handle /mqtt* {
+		reverse_proxy {$TB_EDGE_MQTT_UP:mosquitto:9001}
+	}
+	handle {
+		reverse_proxy {$TB_EDGE_SIM_UP:simulator:8080}
+	}
+}
+
+# The same three, under their own names.
 http://api.{$TB_EDGE_DOMAIN:localhost} {
 	reverse_proxy {$TB_EDGE_API_UP:thermobench-runtime:8090}
 }
 
-# Simulator: dashboard, REST API, scenario upload, OpenAPI, guides.
 http://sim.{$TB_EDGE_DOMAIN:localhost} {
 	reverse_proxy {$TB_EDGE_SIM_UP:simulator:8080}
 }
@@ -54,8 +73,7 @@ http://ha.{$TB_EDGE_DOMAIN:localhost} {
 	}
 }
 
-# MQTT over WebSocket. Point a browser client at ws://mqtt.<domain>:<port>/mqtt,
-# or use plain TCP 1883 inside the compose network.
+# MQTT over WebSocket under its own name.
 http://mqtt.{$TB_EDGE_DOMAIN:localhost} {
 	reverse_proxy {$TB_EDGE_MQTT_UP:mosquitto:9001}
 }
@@ -64,14 +82,15 @@ http://mqtt.{$TB_EDGE_DOMAIN:localhost} {
 # typo in the Host header is obvious.
 http:// {
 	respond <<TEXT
-ThermoBench edge — this port routes by Host header.
+ThermoBench edge — this port routes by Host header and path.
 
-  api.{$TB_EDGE_DOMAIN:localhost}    runtime API               /rapi/health
-  sim.{$TB_EDGE_DOMAIN:localhost}    dashboard and REST API   /api/status
-  ha.{$TB_EDGE_DOMAIN:localhost}     Home Assistant           /
-  mqtt.{$TB_EDGE_DOMAIN:localhost}   MQTT over WebSocket      /mqtt
+  localhost      dashboard + REST API, /rapi/* the runtime API, /mqtt WebSocket
+  ha.{$TB_EDGE_DOMAIN:localhost}      Home Assistant
+  sim.{$TB_EDGE_DOMAIN:localhost}     dashboard and REST API
+  api.{$TB_EDGE_DOMAIN:localhost}     runtime API              /rapi/health
+  mqtt.{$TB_EDGE_DOMAIN:localhost}    MQTT over WebSocket      /mqtt
 
-Reached it on localhost? Send one of the names above as the Host header, or add
-the names to your hosts file. TB_EDGE_DOMAIN changes the suffix.
+Reached it as a name that is not in this list? Use localhost, or one of the
+names above. TB_EDGE_DOMAIN changes the suffix, TB_PORT the port.
 TEXT 200
 }

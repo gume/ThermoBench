@@ -16,13 +16,12 @@ simulator (`GET /api/guides` lists them, `GET /api/guides/<name>.md` returns one
 
 Two things are worth knowing before any guide:
 
-* the **dashboard and Home Assistant are opened in a browser** through the single
-  door: `http://sim.localhost:8099/`, `http://ha.localhost:8099/`
-  ([EDGE.md](EDGE.md));
-* the **`curl` examples use the plain published ports** (`localhost:8081`,
-  `:8091`, `:8124`), because `curl`/`getent` on Linux and WSL do not resolve
-  `*.localhost` — with only the door forwarded, add
-  `-H 'Host: sim.localhost'` and use port 8099.
+* **everything is on one port**, 8090: the dashboard at `http://localhost:8090/`,
+  the runtime API at `/rapi/*`, the broker's WebSocket at `/mqtt`, Home Assistant
+  at `http://ha.localhost:8090/` ([EDGE.md](EDGE.md));
+* the **`curl` examples use `localhost:8090`** with a path, which is what `curl`
+  and `getent` on Linux and WSL understand — they do not resolve `*.localhost`.
+  For a named route, send it as a header: `-H 'Host: ha.localhost'`.
 
 Nothing above duplicates the machine-readable side: the API documents itself
 (`/docs` Swagger UI, `/api/openapi.json`, `/api/component-types`,
@@ -35,7 +34,7 @@ prints the URLs for your current tunnel ports.
 |---|---|
 | install the runtime on the headless host | [GETTING_STARTED.md §1](GETTING_STARTED.md#1-install-the-runtime-on-the-target-host) |
 | open a tunnel and reach the dashboard | [GETTING_STARTED.md §2](GETTING_STARTED.md#2-connect-open-the-tunnel) |
-| reach everything a browser needs through one port (8099), with 8091 for the tooling | [EDGE.md](EDGE.md) |
+| reach everything a browser needs through one port (8090), with 8090 for the tooling | [EDGE.md](EDGE.md) |
 | use my own domain instead of `*.localhost` | [EDGE.md](EDGE.md#use-your-own-domain) |
 | talk MQTT from a browser (WebSocket) | [EDGE.md](EDGE.md#mqtt-over-websocket) |
 | add another service to the door | [EDGE.md](EDGE.md#add-a-route) |
@@ -64,8 +63,8 @@ prints the URLs for your current tunnel ports.
 ## Reading the guides from the API
 
 ```bash
-curl -s http://localhost:8081/api/guides | jq '.docs[].name'
-curl -s http://localhost:8081/api/guides/SCENARIO.md        # text/markdown
+curl -s http://localhost:8090/api/guides | jq '.docs[].name'
+curl -s http://localhost:8090/api/guides/SCENARIO.md        # text/markdown
 ```
 
 The same files are in this folder, so an editor or the repository works just as well.
@@ -73,11 +72,12 @@ The same files are in this folder, so an editor or the repository works just as 
 
 ## Conventions in these guides
 
-* Ports: `8081` = simulator (dashboard + REST), `8091` = runtime agent (`/rapi/*`),
-  `8124` = Home Assistant, `1884` = MQTT. All of them are configurable in
-  `config/tb.env`; the commands below assume the defaults.
+* One port: `8090` (`TB_PORT`), published by the edge. `localhost:8090/` is the
+  simulator, `/rapi/*` the runtime API, `/mqtt` the broker, `ha.localhost:8090`
+  Home Assistant. Nothing else publishes a port; the port itself is configurable
+  in `config/tb.env`, and the commands below assume the default.
 * `bin/tbctl …` runs inside the service folder and talks only to the runtime API named
-  by `TB_RUNTIME_URL` (your tunnel, e.g. `http://localhost:8091`); with that variable
+  by `TB_RUNTIME_URL` (your tunnel, e.g. `http://localhost:8090`); with that variable
   empty it manages the machine it runs on instead.
 * Anything the runtime does to the plant goes through the simulator's API; anything it
   does to containers goes through docker inside the service folder. Nothing is

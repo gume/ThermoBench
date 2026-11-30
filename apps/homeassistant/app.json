@@ -7,6 +7,5 @@
   "services": ["homeassistant", "ha-bridge"],
   "files": [],
   "depends_on": ["mqtt"],
-  "default": false,
-  "ports": {"http": 8124}
+  "default": false
 }

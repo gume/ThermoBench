@@ -73,10 +73,10 @@ Any machine that can reach the broker (or the API) can host a controller:
 
 ```bash
 # on the controller host: speak MQTT — mosquitto:1883 inside the stack, or
-# ws://mqtt.<domain>:8099/mqtt from outside (EDGE.md) — or REST against the API
-# through the tunnel: http://localhost:8081/api, or the door with a Host header
+# ws://mqtt.<domain>:8090/mqtt from outside (EDGE.md) — or REST against the API
+# through the tunnel: http://localhost:8090/api, or the door with a Host header
 # register it so the stack knows it is there, and refresh the heartbeat every minute
-curl -s -X POST http://localhost:8091/rapi/apps/register \
+curl -s -X POST http://localhost:8090/rapi/apps/register \
      -H 'Content-Type: application/json' \
      -d '{"name": "heatpumpsn-remote", "kind": "mqtt",
           "url": "http://10.0.0.20:8080", "mqtt_prefix": "heatpumpsn/controller"}'
@@ -92,7 +92,7 @@ Minimal REST controller — poll one sensor, write one control:
 ```python
 import time, urllib.request, json
 
-API = "http://localhost:8081/api"
+API = "http://localhost:8090/api"
 
 def get(path):
     with urllib.request.urlopen(API + path, timeout=5) as r:
@@ -212,7 +212,7 @@ Four commands, from the runtime host's service folder (or through the tunnel wit
 bin/tbctl deploy simulator mqtt heatpumpsn
 
 # 2. load the scenario it is written for
-curl -s -X POST "http://localhost:8081/api/scenario?run=1&save=1" \
+curl -s -X POST "http://localhost:8090/api/scenario?run=1&save=1" \
      -H 'Content-Type: text/yaml' --data-binary @scenarios/heatpumpsn_house.yaml
 
 # 3. (re)start it after the scenario switch; it retries until the broker answers
@@ -220,8 +220,8 @@ bin/tbctl app heatpumpsn up
 
 # 4. check that it is alive and driving the plant
 bin/tbctl apps | jq '.apps[] | {name, deployed, state}'
-curl -s http://localhost:8081/api/components/boiler1/controls | jq '.controls'
-curl -s http://localhost:8081/api/sensors | jq '.sensors["boiler1.burner_on"]'
+curl -s http://localhost:8090/api/components/boiler1/controls | jq '.controls'
+curl -s http://localhost:8090/api/sensors | jq '.sensors["boiler1.burner_on"]'
 ```
 
 `POST /rapi/apps/heatpumpsn/deploy` is the same thing over HTTP, and
@@ -263,12 +263,12 @@ to see that the controller is not the only source of heat.
 ```bash
 # on the runtime host
 bin/tbctl deploy simulator mqtt heatpumpsn
-curl -s -X POST "http://localhost:8081/api/scenario?run=1&save=1" \
+curl -s -X POST "http://localhost:8090/api/scenario?run=1&save=1" \
      -H 'Content-Type: text/yaml' --data-binary @scenarios/heatpumpsn_house.yaml
 bin/tbctl app heatpumpsn up
 
 # watch the plant follow the controller
-curl -s http://localhost:8081/api/sensors | jq '{boiler: .sensors["boiler1.burner_on"],
+curl -s http://localhost:8090/api/sensors | jq '{boiler: .sensors["boiler1.burner_on"],
        pos: .sensors["mixer1.position"], fwd: .sensors["mixer1.supply_temp"],
        bath: .sensors["bathroom.temperature"]}'
 docker compose logs -f heatpumpsn

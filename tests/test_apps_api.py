@@ -116,10 +116,13 @@ def test_expired_registry_entries_are_dropped(client, sandbox):
 
 def test_deploy_endpoint_uses_the_default_set(client, sandbox):
     j = client.post("/rapi/deploy", json={}).get_json()
-    assert [a["app"] for a in j["apps"]] == ["simulator"]
-    assert j["deployed"] == ["simulator"]
+    assert [a["app"] for a in j["apps"]] == ["simulator", "edge"]
+    assert j["deployed"] == ["simulator", "edge"]
+    # whatever is asked for, the edge comes along: it publishes the only port, and
+    # without it the API that made this call would be unreachable
     j = client.post("/rapi/deploy", json={"apps": ["mqtt"]}).get_json()
-    assert j["deployed"] == ["simulator", "mqtt"]
+    assert set(j["deployed"]) == {"simulator", "edge", "mqtt"}
+    assert "edge" in [a["app"] for a in j["apps"]]
 
 
 def test_stack_lifecycle_needs_docker_and_a_deployed_set(client):

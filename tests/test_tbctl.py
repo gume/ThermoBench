@@ -32,8 +32,16 @@ def test_the_client_only_speaks_http():
 
 
 def test_the_runtime_url_is_the_only_endpoint():
-    assert 'TB_RUNTIME_URL:=http://localhost:$TB_RUNTIME_PORT' in TEXT
+    assert 'TB_RUNTIME_URL:=http://localhost:$TB_PORT' in TEXT
     assert 'RAPI="${TB_RUNTIME_URL%/}"' in TEXT
+
+
+def test_one_port_for_everything():
+    """The client knows a single port; the per-app ports are gone for good."""
+    assert ': "${TB_PORT:=8090}"' in TEXT
+    assert 'SIM="${TB_SIM_URL%/}"' in TEXT
+    for gone in ("TB_RUNTIME_PORT", "TB_EDGE_PORT", "TB_HA_PORT", "TB_MQTT_PORT"):
+        assert gone not in NOT_COMMENTS, f"{gone} is back: there is one port"
 
 
 def test_every_dispatched_command_exists():

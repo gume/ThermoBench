@@ -7,8 +7,6 @@ services:
     container_name: ${TB_STACK_PROJECT:-thermobench}-mqtt
     profiles: ["mqtt"]
     restart: unless-stopped
-    ports:
-      - "${TB_MQTT_PORT:-1884}:1883"   # host port TB_MQTT_PORT -> container 1883
     volumes:
       - ./apps/mqtt/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
 

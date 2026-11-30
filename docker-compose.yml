@@ -10,12 +10,17 @@
 #   bin/tbctl up | down | restart        # lifecycle of the deployed set
 #
 # Direct use is fine too, e.g.:
-#   docker compose up -d                                  # simulator only
-#   docker compose -f docker-compose.yml \
-#     -f apps/mqtt/docker-compose.yml --profile mqtt up -d
+#   docker compose -f docker-compose.yml -f apps/edge/docker-compose.yml \
+#     --profile edge up -d                                # simulator + the door
+#   docker compose -f docker-compose.yml -f apps/edge/docker-compose.yml \
+#     -f apps/mqtt/docker-compose.yml --profile edge --profile mqtt up -d
+#
+# Start the edge with it: it is the only container that publishes a port, so
+# without it there is nothing to open in a browser.
 #
 # Env (config/tb.env or environment):
-#   TB_PORT      host port for the web UI/API (default 8081)
+#   TB_PORT      the one published port of the stack, owned by the edge app; the
+#                dashboard and this REST API are at http://localhost:<TB_PORT>/
 #   TB_SCENARIO  scenario file inside the container (default scenarios/demo_house.yaml)
 name: ${TB_STACK_PROJECT:-thermobench}
 
@@ -25,8 +30,6 @@ services:
     image: thermobench/simulator:latest
     container_name: ${TB_STACK_PROJECT:-thermobench}-simulator
     restart: unless-stopped
-    ports:
-      - "${TB_PORT:-8081}:8080"   # host port TB_PORT -> container 8080
     volumes:
       # bind mounts inside the service folder: code/scenario/test changes apply
       # on container restart without rebuilding the image (tests run in the

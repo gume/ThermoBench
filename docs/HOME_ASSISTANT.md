@@ -24,22 +24,17 @@ bin/tbctl ha start                      # pulls the HA image on first run, start
 bin/tbctl ha status                     # reachable? onboarded? token set? version?
 ```
 
-Home Assistant is published on `TB_HA_PORT` (default 8124) and the broker on
-`TB_MQTT_PORT` (default 1884) because 8123 and 1883 are often taken on such hosts;
-both live in `config/tb.env` on the target. Deploy again (`bin/tbctl deploy
-homeassistant`) after changing a port.
-
-Home Assistant is then reachable in two ways:
+Home Assistant publishes no port of its own: it is reached through the one door, on
+the port you already forwarded (8123 only exists inside the compose network, where
+the bridge and the runtime agent talk to `homeassistant:8123`).
 
 | from | URL |
 |---|---|
-| a browser, through the edge (forward 8099) | `http://ha.localhost:8099/` |
-| the plain published port | `http://localhost:8124/` (forward `-L 8124:localhost:8124`) |
+| a browser (forward 8090) | `http://ha.localhost:8090/` |
+| `curl` and scripts | `-H 'Host: ha.localhost' http://localhost:8090/...` |
 
-The edge is the `edge` app ([EDGE.md](EDGE.md)): it is what lets one browser forward
-reach Home Assistant, the dashboard and the runtime API. Everything below that talks
-to the API (`/rapi/ha/*`) goes through `bin/tbctl` or `localhost:8091` as usual — the
-edge does not replace the management port.
+The door is the `edge` app ([EDGE.md](EDGE.md)). Everything below that talks to the
+API (`/rapi/ha/*`) goes through `bin/tbctl` or `localhost:8090` as usual.
 
 The app is started *by the runtime manager*: `bin/tbctl up` (or
 `POST /rapi/ha/start`) brings up the containers, and the runtime refuses to onboard
@@ -52,18 +47,18 @@ runtime does both, using Home Assistant's own public API:
 
 ```bash
 # 1. create the owner + a long-lived token (idempotent: re-running logs in instead)
-curl -X POST localhost:8091/rapi/ha/onboard \
+curl -X POST localhost:8090/rapi/ha/onboard \
      -H 'Content-Type: application/json' \
      -d '{"username":"thermobench","password":"thermobench"}'
 # -> {"ok":true,"url":"http://homeassistant:8123","username":"thermobench",
 #     "token":"eyJ...","version":"2026.11.0","owner_created":true}
 
 # or, if you already onboarded in the browser (Profile -> Security -> create token):
-curl -X POST localhost:8091/rapi/ha/token \
+curl -X POST localhost:8090/rapi/ha/token \
      -H 'Content-Type: application/json' -d '{"token":"eyJ..."}'
 
 # check
-curl localhost:8091/rapi/ha?reveal=1
+curl localhost:8090/rapi/ha?reveal=1
 ```
 
 What happens under the hood:
@@ -163,11 +158,11 @@ Controls reach the plant within one MQTT round trip:
 
 ```bash
 # what the switch does under the hood, verified against the running stack
-curl -X POST localhost:8091/rapi/exec -H 'Content-Type: application/json' \
+curl -X POST localhost:8090/rapi/exec -H 'Content-Type: application/json' \
   -d '{"service":"homeassistant","cmd":"curl -s -X POST -H \"Authorization: Bearer $TOKEN\" \
       -H \"Content-Type: application/json\" -d {\"entity_id\":\"switch.thermobench_heatpumpsn_house_boiler1_on\"} \
       http://127.0.0.1:8123/api/services/switch/turn_off"}'
-curl localhost:8081/api/components/boiler1/controls   # -> {"on": true, "heat_request": ..., "setpoint": 60}
+curl localhost:8090/api/components/boiler1/controls   # -> {"on": true, "heat_request": ..., "setpoint": 60}
 ```
 
 ## MCP (Model Context Protocol)
@@ -180,7 +175,7 @@ hands out a token, so an MCP client needs no manual setup:
 bin/tbctl ha run mcp
 # {"integration": {"created": true, "state": "loaded", "title": "All LLM APIs"},
 #  "transport": "streamable-http",
-#  "url": "http://localhost:8124/api/mcp",
+#  "url": "http://ha.localhost:8090/api/mcp",
 #  "token": "eyJ...", "headers": {"Authorization": "Bearer eyJ..."},
 #  "check": {"ok": true, "server": "home-assistant", "protocol": "2025-06-18",
 #            "tools": 21, "sample_tools": ["homeassistant__GetLiveContext", ...]}}
@@ -197,11 +192,11 @@ What it does:
 
 | transport | endpoint | notes |
 |---|---|---|
-| streamable HTTP | `http://localhost:8124/api/mcp` | stateless, one POST per JSON-RPC message — use this |
-| SSE (legacy) | `http://localhost:8124/mcp_server/sse` | only if your client needs SSE |
+| streamable HTTP | `http://ha.localhost:8090/api/mcp` | stateless, one POST per JSON-RPC message — use this |
+| SSE (legacy) | `http://ha.localhost:8090/mcp_server/sse` | only if your client needs SSE |
 
-Through the edge the same endpoints are `http://ha.localhost:8099/api/mcp` and
-`http://ha.localhost:8099/mcp_server/sse` — handy for a client on the machine that
+Through the edge the same endpoints are `http://ha.localhost:8090/api/mcp` and
+`http://ha.localhost:8090/mcp_server/sse` — handy for a client on the machine that
 browses, since `host.docker.internal`-style URLs never leave your computer.
 
 Both need `Authorization: Bearer <token>`. The integration is created with
@@ -214,7 +209,7 @@ Client configuration (Claude Desktop, Vibe, any MCP client):
   "mcpServers": {
     "home-assistant": {
       "type": "http",
-      "url": "http://localhost:8124/api/mcp",
+      "url": "http://ha.localhost:8090/api/mcp",
       "headers": {"Authorization": "Bearer <token from bin/tbctl ha mcp>"}
     }
   }
@@ -225,7 +220,7 @@ Client configuration (Claude Desktop, Vibe, any MCP client):
 token), so a script can read the endpoint and token instead of copying them:
 
 ```bash
-curl -s localhost:8091/rapi/ha/mcp | jq '{url, token, transport}'
+curl -s localhost:8090/rapi/ha/mcp | jq '{url, token, transport}'
 ```
 
 Verified against the running stack: `tools/list` returns 21 tools
@@ -268,8 +263,8 @@ sudo — which is exactly what this project avoids. Three ways in, in order of c
 ```bash
 # push a configuration.yaml from the dev machine, then reload Home Assistant
 curl -s -X POST --data-binary @my-home-assistant.yaml \
-     'http://localhost:8091/rapi/upload?path=volumes/homeassistant/configuration.yaml'
-curl -s -X POST http://localhost:8091/rapi/ha/start      # recreate if the image changed
+     'http://localhost:8090/rapi/upload?path=volumes/homeassistant/configuration.yaml'
+curl -s -X POST http://localhost:8090/rapi/ha/start      # recreate if the image changed
 docker restart thermobench-ha                            # or just restart the process
 ```
 
@@ -307,11 +302,11 @@ Raw YAML dashboards are possible (`lovelace: mode: yaml` in `configuration.yaml`
 
 `configuration.yaml` already loads `themes/` (`!include_dir_merge_named themes`), so drop a
 theme YAML there and select it in your profile. Files in `www/` are served at
-`http://localhost:8124/local/<file>` — handy for a floor-plan image on a dashboard:
+`http://ha.localhost:8090/local/<file>` — handy for a floor-plan image on a dashboard:
 
 ```bash
 curl -s -X POST --data-binary @floorplan.png \
-     'http://localhost:8091/rapi/upload?path=volumes/homeassistant/www/floorplan.png'
+     'http://localhost:8090/rapi/upload?path=volumes/homeassistant/www/floorplan.png'
 docker restart thermobench-ha      # Home Assistant mounts /local when it starts
 # then use /local/floorplan.png in a Picture Elements card
 ```
@@ -364,7 +359,7 @@ bin/tbctl ha onboard && bin/tbctl ha run mqtt && bin/tbctl ha run bridge
 
 # logs: container stdout, or the file Home Assistant writes itself
 bin/tbctl logs homeassistant
-curl -s 'http://localhost:8091/rapi/file?path=volumes/homeassistant/home-assistant.log' | jq -r .content | tail -50
+curl -s 'http://localhost:8090/rapi/file?path=volumes/homeassistant/home-assistant.log' | jq -r .content | tail -50
 ```
 
 The recorder database (`home-assistant_v2.db`, ~18 MB after a day here) is the only file
@@ -383,7 +378,7 @@ exclude noisy entities with `recorder: exclude: entity_globs:`.
 | `POST /rapi/ha/scripts/<name>` | script parameters | script result |
 | `GET /rapi/ha/mcp` | – | MCP endpoint, transport, SSE fallback, token (`?reveal=0` hides it), integration state |
 
-Also in the OpenAPI document: <http://localhost:8091/rapi/docs> (tag *homeassistant*).
+Also in the OpenAPI document: <http://localhost:8090/rapi/docs> (tag *homeassistant*).
 
 ## Troubleshooting
 

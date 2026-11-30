@@ -5,19 +5,20 @@
 #   bin/api-smoke.sh --full          # also stop/start the stack (down + up)
 #   bin/api-smoke.sh --list          # print the calls without running them
 #
-# Two base URLs, both reachable through your tunnel:
-#   TB_SIM_URL      simulator dashboard + REST API   (default http://localhost:8081)
-#   TB_RUNTIME_URL  runtime agent (/rapi/*)          (default http://localhost:8091)
+# One base URL through your tunnel; the path picks the service:
+#   TB_PORT         the one published port (default 8090)
+#   TB_SIM_URL      simulator dashboard + REST API   (default http://localhost:8090)
+#   TB_RUNTIME_URL  runtime agent (/rapi/*)          (default http://localhost:8090)
 #
 # The script is idempotent and leaves the simulation running, so it can be pointed at a
 # stack someone is using. Only curl and jq are needed.
 set -uo pipefail
 
-SIM="${TB_SIM_URL:-http://localhost:8081}"
-RAPI="${TB_RUNTIME_URL:-http://localhost:8091}"
-# the single door: one port, one name per service (needs the `edge` app)
-EDGE_PORT="${TB_EDGE_PORT:-8099}"
-EDGE="${TB_EDGE_URL:-http://localhost:$EDGE_PORT}"
+TB_PORT="${TB_PORT:-8090}"
+SIM="${TB_SIM_URL:-http://localhost:$TB_PORT}"
+RAPI="${TB_RUNTIME_URL:-http://localhost:$TB_PORT}"
+# the same port, reached as the edge (needs the `edge` app)
+EDGE="${TB_EDGE_URL:-http://localhost:$TB_PORT}"
 EDGE_DOMAIN="${TB_EDGE_DOMAIN:-localhost}"
 FULL=0
 LIST=0
@@ -141,10 +142,10 @@ callj "exec inside the simulator"   POST "$RAPI/rapi/exec" \
 
 section "screenshot (tbctl shot)"
 if [ "$LIST" = 1 ]; then
-  printf '  curl -sS -o /tmp/api-smoke.png "%s/rapi/screenshot?url=http%%3A%%2F%%2Flocalhost%%3A8081%%2F"\n' "$RAPI"
+  printf '  curl -sS -o /tmp/api-smoke.png "%s/rapi/screenshot?url=http%%3A%%2F%%2Flocalhost%%3A%s%%2F"\n' "$RAPI" "$TB_PORT"
 else
   code="$(curl -sS -o /tmp/api-smoke.png -w '%{http_code}' \
-          "$RAPI/rapi/screenshot?url=http%3A%2F%2Flocalhost%3A8081%2F")"
+          "$RAPI/rapi/screenshot?url=http%3A%2F%2Flocalhost%3A${TB_PORT}%2F")"
   if [ "$code" = 200 ] && [ -s /tmp/api-smoke.png ]; then
     pass "screenshot -> /tmp/api-smoke.png ($(wc -c < /tmp/api-smoke.png) bytes)"
   else
@@ -197,12 +198,14 @@ callj "it is listed"                GET  "$RAPI/rapi/apps" \
       '[.external[].name] | index("api-smoke") != null'
 call  "unregister it again"         POST "$RAPI/rapi/apps/api-smoke/unregister"
 
-section "single door (edge app: one port, one name per service)"
+section "single port (edge app: the only published port)"
 if [ "$LIST" = 0 ] && ! curl -sS -m 5 -o /dev/null "$EDGE/rapi/edge" 2>/dev/null; then
-  skip "the edge is not reachable" "$EDGE — forward TB_EDGE_PORT or: bin/tbctl deploy edge"
+  skip "the edge is not reachable" "$EDGE — forward TB_PORT or: bin/tbctl deploy edge"
 else
-  callj "routes (host map)"        GET "$RAPI/rapi/edge" '.hosts | length == 4'
+  callj "routes (host map)"        GET "$RAPI/rapi/edge" '.hosts | length >= 5'
   callj "routes, probed live"      GET "$RAPI/rapi/edge?probe=1" '.hosts[0].status.code'
+  call  "the one port carries the API"  GET "$EDGE/rapi/health"
+  call  "and the simulator"             GET "$EDGE/api/status"
   call  "api.<domain> -> runtime API"   GET "$EDGE/rapi/health" -H "Host: api.$EDGE_DOMAIN"
   call  "sim.<domain> -> simulator"     GET "$EDGE/api/status"  -H "Host: sim.$EDGE_DOMAIN"
   status "ha.<domain> -> Home Assistant" 200 "$EDGE/manifest.json" -H "Host: ha.$EDGE_DOMAIN"

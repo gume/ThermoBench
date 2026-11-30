@@ -10,6 +10,5 @@
             "docker-compose.yml"],
   "depends_on": [],
   "default": true,
-  "scenario": "scenarios/demo_house.yaml",
-  "ports": {"http": 8081}
+  "scenario": "scenarios/demo_house.yaml"
 }

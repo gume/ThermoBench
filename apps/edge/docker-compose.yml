@@ -3,8 +3,9 @@
 #   bin/tbctl deploy edge              # deploys it; part of the default set
 #   bin/tbctl routes                   # the host map, with a live probe per route
 #
-# One published port for the whole stack: the Host header picks the service (see
-# apps/edge/Caddyfile). Nothing else needs to be reachable from outside.
+# The one published port of the whole stack: the Host header (or, on plain
+# localhost, the path) picks the service — see apps/edge/Caddyfile. No other
+# container publishes a port.
 services:
   edge:
     image: ${TB_EDGE_IMAGE:-caddy:2-alpine}
@@ -12,7 +13,7 @@ services:
     profiles: ["edge"]
     restart: unless-stopped
     ports:
-      - "${TB_EDGE_PORT:-8099}:80"   # the only port you need; tunnel this one
+      - "${TB_PORT:-8090}:80"   # the only published port of the stack
     environment:
       TB_EDGE_DOMAIN: ${TB_EDGE_DOMAIN:-localhost}
       # upstreams on the compose network: override only if you renamed something
