@@ -67,7 +67,9 @@ fi
 # out of the folder until you deploy them.
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-url="$TB_REPO/archive/refs/heads/$TB_BRANCH.tar.gz"
+# TB_REPO may be given as a clone URL ("....git") or as a plain repository URL
+repo_url="${TB_REPO%.git}"
+url="$repo_url/archive/refs/heads/$TB_BRANCH.tar.gz"
 log "downloading $url"
 if ! curl -fsSL "$url" -o "$tmp/src.tar.gz"; then
   die "cannot download $url (check TB_REPO/TB_BRANCH and network access)"
