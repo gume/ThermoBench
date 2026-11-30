@@ -146,8 +146,10 @@ TB_HOST_DIR="$TB_HOME" TB_PORT="$TB_PORT" TB_APPS="$TB_APPS" \
   docker compose -f docker-compose.runtime.yml up -d --build
 
 # ---- 6. wait for the agent (it publishes no port: ask it inside the container) --
+# Nothing here may read stdin: the usual invocation is `curl ... | sh`, so a
+# `docker exec -i` would swallow the rest of this script.
 agent_get() {   # agent_get PATH -> body, read from inside the agent container
-  docker exec -i "$agent_name" python3 -c '
+  docker exec "$agent_name" python3 -c '
 import sys, urllib.request
 with urllib.request.urlopen("http://localhost:8090" + sys.argv[1], timeout=10) as r:
     sys.stdout.write(r.read().decode()[:400])
@@ -175,7 +177,7 @@ for a in $TB_APPS; do
   apps_json="${apps_json:+$apps_json,}\"$a\""
 done
 log "deploying: $TB_APPS (builds images; may take a few minutes)"
-if ! docker exec -i "$agent_name" python3 -c '
+if ! docker exec "$agent_name" python3 -c '
 import sys, json, urllib.request
 body = json.dumps({"apps": json.loads(sys.argv[1])}).encode()
 req = urllib.request.Request("http://localhost:8090/rapi/deploy", data=body,
