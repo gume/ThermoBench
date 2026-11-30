@@ -1,0 +1,77 @@
+# ThermoBench edge — one port in, every service behind it.
+#
+# The site is chosen by the Host header, which is what makes a single forwarded
+# ssh port enough:
+#
+#   ssh -N -L 8099:localhost:8099 <host>
+#   http://api.localhost:8099/rapi/health      runtime API
+#   http://sim.localhost:8099/                 dashboard + REST API
+#   http://ha.localhost:8099/                  Home Assistant
+#   ws://mqtt.localhost:8099/mqtt              MQTT over WebSocket
+#
+# Internal traffic does not come through here: containers keep talking to
+# simulator:8080, mosquitto:1883, homeassistant:8123 on the compose network.
+#
+# Everything is configurable per install (config/tb.env):
+#   TB_EDGE_DOMAIN   localhost           the suffix of every name
+#   TB_EDGE_API_UP   thermobench-runtime:8090
+#   TB_EDGE_SIM_UP   simulator:8080
+#   TB_EDGE_HA_UP    homeassistant:8123
+#   TB_EDGE_MQTT_UP  mosquitto:9001
+{
+	# reload without a restart (the socket is inside the container, never published):
+	#   bin/tbctl edge reload
+	admin 127.0.0.1:2019
+	# plain HTTP: these names are reached through a tunnel, and a real domain
+	# behind a TLS terminator keeps working as well
+	auto_https off
+}
+
+# Runtime API: /rapi/* and the Swagger UI at /rapi/docs.
+http://api.{$TB_EDGE_DOMAIN:localhost} {
+	reverse_proxy {$TB_EDGE_API_UP:thermobench-runtime:8090}
+}
+
+# Simulator: dashboard, REST API, scenario upload, OpenAPI, guides.
+http://sim.{$TB_EDGE_DOMAIN:localhost} {
+	reverse_proxy {$TB_EDGE_SIM_UP:simulator:8080}
+}
+
+# Home Assistant, including its websocket API (Caddy upgrades automatically).
+http://ha.{$TB_EDGE_DOMAIN:localhost} {
+	reverse_proxy {$TB_EDGE_HA_UP:homeassistant:8123} {
+		# Home Assistant answers 400 to every request that carries
+		# X-Forwarded-For unless `use_x_forwarded_for` + `trusted_proxies` are set
+		# in its configuration.yaml. Rather than editing the user's config, the
+		# headers are dropped: Home Assistant then sees the edge as the client.
+		# To keep real client IPs instead, remove these two lines and set
+		#   http:
+		#     use_x_forwarded_for: true
+		#     trusted_proxies: [172.16.0.0/12]
+		# in volumes/homeassistant/configuration.yaml (docs/EDGE.md).
+		header_up -X-Forwarded-For
+		header_up -X-Forwarded-Proto
+	}
+}
+
+# MQTT over WebSocket. Point a browser client at ws://mqtt.<domain>:<port>/mqtt,
+# or use plain TCP 1883 inside the compose network.
+http://mqtt.{$TB_EDGE_DOMAIN:localhost} {
+	reverse_proxy {$TB_EDGE_MQTT_UP:mosquitto:9001}
+}
+
+# Any other name on this port: answer with the map instead of a bare 404, so a
+# typo in the Host header is obvious.
+http:// {
+	respond <<TEXT
+ThermoBench edge — this port routes by Host header.
+
+  api.{$TB_EDGE_DOMAIN:localhost}    runtime API               /rapi/health
+  sim.{$TB_EDGE_DOMAIN:localhost}    dashboard and REST API   /api/status
+  ha.{$TB_EDGE_DOMAIN:localhost}     Home Assistant           /
+  mqtt.{$TB_EDGE_DOMAIN:localhost}   MQTT over WebSocket      /mqtt
+
+Reached it on localhost? Send one of the names above as the Host header, or add
+the names to your hosts file. TB_EDGE_DOMAIN changes the suffix.
+TEXT 200
+}

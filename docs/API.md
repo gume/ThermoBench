@@ -208,6 +208,7 @@ create the tunnel). The complete mapping:
 | `api <path>` | the simulator itself: `GET /api/<path>` |
 | `rapi <path>` | `GET /rapi/<path>` |
 | `shot <url> <out>` | `GET /rapi/screenshot?url=…&full=0` (PNG body) |
+| `routes` | `GET /rapi/edge?probe=1` (the single door, one route per Host name) |
 | `apps` | `GET /rapi/apps` |
 | `deploy [app...]` | `POST /rapi/deploy` |
 | `app <name> deploy\|up\|down` | `POST /rapi/apps/<name>/deploy` · `/up` · `/down` |

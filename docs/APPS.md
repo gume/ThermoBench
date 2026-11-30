@@ -8,6 +8,7 @@ directly on a host; apps are deployed through its API, one by one or as a set:
 | app | kind | containers | published port | what it is |
 |---|---|---|---|---|
 | `simulator` | core | `simulator` | `TB_PORT` = 8081 | the L1 simulation, dashboard and REST API — **deployed by default** |
+| `edge` | service | `edge` (Caddy) | `TB_EDGE_PORT` = 8099 | the single door: one port, one name per service (`api.`, `sim.`, `ha.`, `mqtt.`) — **deployed by default** ([EDGE.md](EDGE.md)) |
 | `mqtt` | service | `mosquitto` | `TB_MQTT_PORT` = 1884 | the broker the simulator, controllers and the HA bridge talk through |
 | `heatpumpsn` | controller | `heatpumpsn` | – | ESP32 firmware emulation driving the plant over MQTT ([CONTROLLERS.md](CONTROLLERS.md)) |
 | `homeassistant` | service | `homeassistant`, `ha-bridge` | `TB_HA_PORT` = 8124 | Home Assistant + the bridge that mirrors every sensor ([HOME_ASSISTANT.md](HOME_ASSISTANT.md)) |
@@ -22,7 +23,7 @@ registers itself and shows up in the same list.
 ## Deploying
 
 ```bash
-bin/tbctl deploy                    # the default set: simulator
+bin/tbctl deploy                    # the default set: simulator + edge
 bin/tbctl deploy simulator mqtt heatpumpsn     # or a specific set, dependencies first
 bin/tbctl app homeassistant deploy  # one app
 bin/tbctl apps                      # what is available, what is deployed, what runs
@@ -175,9 +176,10 @@ those repositories and from the running containers, not from your dev folder.
 
 | what | default | note |
 |---|---|---|
+| **the edge (one port for everything)** | **8099** | `TB_EDGE_PORT`, container 80 — the only port you need externally ([EDGE.md](EDGE.md)) |
 | simulator dashboard/API | 8081 | `TB_PORT`, container 8080 |
 | runtime agent | 8091 | `TB_RUNTIME_PORT`, container 8090 |
-| MQTT broker | 1884 | `TB_MQTT_PORT`, container 1883 (1883 is often taken on the host) |
+| MQTT broker | 1884 | `TB_MQTT_PORT`, container 1883 (1883 is often taken on the host); the edge reaches the broker's WebSocket listener on 9001 |
 | Home Assistant | 8124 | `TB_HA_PORT`, container 8123 |
 | app containers | `<TB_STACK_PROJECT>-<service>` | e.g. `thermobench-simulator`; the compose project is `TB_STACK_PROJECT` |
 | service folder | `<service folder>` | the only place apps read/write; `volumes/` holds their data |

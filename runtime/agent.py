@@ -49,6 +49,7 @@ import subprocess
 import tarfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -61,7 +62,8 @@ except ImportError:                     # run as a script: python3 runtime/agent
     from ha import HaManager
 
 DEFAULT_TB_HOME = Path(__file__).resolve().parents[1]
-DEFAULT_APPS = ("simulator",)
+# `edge` is the single door (apps/edge): one port, routed by Host header
+DEFAULT_APPS = ("simulator", "edge")
 HEARTBEAT_TTL_S = 120.0
 
 
@@ -120,6 +122,11 @@ What it does:
   container, run the test suite inside the simulator container.
 * **code** — push files and tarballs into the service folder (plain HTTP, no git
   required), list, read and delete files, pull logs or artifacts.
+* **edge** — `apps/edge` puts Caddy in front of everything on one published port and
+  picks the app by Host header (`api.<domain>`, `sim.<domain>`, `ha.<domain>`,
+  `mqtt.<domain>` for MQTT over WebSocket). `GET /rapi/edge` lists the routes, with
+  `?probe=1` it asks Caddy for each of them. Inside the compose network nothing
+  changes: containers keep using service names and the plain MQTT port.
 * **self-description** — this OpenAPI document and `/rapi/docs`.
 
 Every path is confined to the service folder; nothing outside it is read or written.
@@ -201,11 +208,25 @@ def agent_spec(tb_home, mode: str) -> dict:
             {"name": "homeassistant", "description": "The Home Assistant app: lifecycle, "
                                                      "onboarding, integration scripts, MCP"},
             {"name": "debug", "description": "Tests, commands, screenshots"},
+            {"name": "edge", "description": "The single door: one port, one name per app"},
         ],
         "paths": {
             "/rapi/health": {"get": {"tags": ["stack"], "summary": "Agent info",
                                      "responses": {"200": o("mode, service folder, deployed and "
                                                             "available apps")}}},
+            "/rapi/edge": {"get": {
+                "tags": ["edge"],
+                "summary": "The single door: host-based routes",
+                "description": "One published port (`TB_EDGE_PORT`) with a service per "
+                               "Host name: `api.<domain>` the runtime API, `sim.<domain>` "
+                               "the dashboard and REST API, `ha.<domain>` Home Assistant, "
+                               "`mqtt.<domain>` MQTT over WebSocket. The list comes from "
+                               "`apps/edge/app.json`; the routing itself is the Caddyfile "
+                               "next to it. Container-to-container traffic never comes "
+                               "through here.",
+                "parameters": [q("probe", "1 = ask the edge for every route (Host header) "
+                                          "and report the status code")],
+                "responses": {"200": o("domain, port, url and one entry per host")}}},
             "/rapi/status": {"get": {"tags": ["stack"],
                                      "summary": "Containers of the deployed apps + simulator "
                                                 "status",
@@ -433,6 +454,9 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
     app.config["SHOT_URL"] = shot_url if shot_url is not None else os.environ.get("SHOT_URL", "")
     app.config["TB_PORT"] = os.environ.get("TB_PORT", "8081")
     app.config["HA_PORT"] = os.environ.get("TB_HA_PORT", "8124")
+    # the single door (apps/edge): one published port, names like api.<domain>
+    app.config["EDGE_PORT"] = os.environ.get("TB_EDGE_PORT", "8099")
+    app.config["EDGE_DOMAIN"] = (os.environ.get("TB_EDGE_DOMAIN") or "localhost").strip(".")
     app.config["REPO"] = os.environ.get("TB_REPO", "")
     app.config["BRANCH"] = os.environ.get("TB_BRANCH", "main")
     app.config["DEFAULT_APPS"] = ([str(a) for a in apps] if apps is not None
@@ -906,6 +930,8 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
                 "profile": meta.get("profile", name),
                 "services": services,
                 "compose": meta.get("compose", ""),
+                "ports": meta.get("ports") or {},
+                "hosts": meta.get("hosts") or {},
                 "state": info.get("state", ""),
                 "status": info.get("status", "") or ("offline" if app.config["MODE"] != "docker"
                                                      else "stopped")}
@@ -957,6 +983,54 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
         return urllib.parse.urlunsplit((sim.scheme, sim.netloc, parts.path or "/",
                                         parts.query, ""))
 
+    # ---- the single door (edge app) ---------------------------------------------
+    def edge_url_for(sub: str) -> str:
+        """Public URL of one edge route, e.g. http://api.localhost:8099."""
+        domain = app.config["EDGE_DOMAIN"]
+        port = str(app.config["EDGE_PORT"])
+        host = domain if sub in ("", "@") else f"{sub}.{domain}"
+        return f"http://{host}:{port}" if port not in ("", "80") else f"http://{host}"
+
+    def edge_probe(host: str, path: str = "/") -> dict:
+        """Ask the edge for one route the way a client would: with a Host header.
+
+        The edge is reached by container name, so this works without DNS and
+        without exposing the port to this container.
+        """
+        if app.config["MODE"] != "docker":
+            return {"error": "offline mode: no containers to probe"}
+        name = f"{project_name() or 'thermobench'}-edge"
+        req = urllib.request.Request(f"http://{name}:80{path or '/'}",
+                                     headers={"Host": host})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return {"code": r.status}
+        except urllib.error.HTTPError as e:
+            return {"code": e.code}
+        except Exception as e:
+            return {"error": str(e)}
+
+    def edge_routes(probe: bool = False) -> dict:
+        meta = manifest("edge") or {}
+        deployed = "edge" in deployed_apps()
+        running = False
+        if deployed and app.config["MODE"] == "docker":
+            state = (container_states().get("edge") or {}).get("state", "")
+            running = state == "running"
+        routes = []
+        for sub, spec in sorted((meta.get("hosts") or {}).items()):
+            spec = spec if isinstance(spec, dict) else {"what": str(spec)}
+            route = {"name": sub, "host": (app.config["EDGE_DOMAIN"] if sub in ("", "@")
+                                          else f"{sub}.{app.config['EDGE_DOMAIN']}"),
+                     "url": edge_url_for(sub), "what": spec.get("what", ""),
+                     "probe": spec.get("probe")}
+            if probe and running and route["probe"]:
+                route["status"] = edge_probe(route["host"], str(route["probe"]))
+            routes.append(route)
+        return {"ok": True, "deployed": deployed, "running": running,
+                "domain": app.config["EDGE_DOMAIN"], "port": str(app.config["EDGE_PORT"]),
+                "url": edge_url_for(""), "hosts": routes}
+
     # ---- agent info ------------------------------------------------------------
     @app.get("/rapi/health")
     def health():
@@ -967,6 +1041,11 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
                         "available": sorted(available_apps()),
                         "repo": app.config["REPO"], "branch": app.config["BRANCH"],
                         "time": time.time()})
+
+    @app.get("/rapi/edge")
+    def edge():
+        """The single door: host-based routes, optionally probed live."""
+        return jsonify(edge_routes(probe=request.args.get("probe") == "1"))
 
     # ---- stack -----------------------------------------------------------------
     @app.get("/rapi/status")

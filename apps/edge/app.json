@@ -1,0 +1,18 @@
+{
+  "name": "edge",
+  "description": "The single door onto the stack: Caddy on one published port, routing by Host header (api.<domain> runtime API, sim.<domain> dashboard, ha.<domain> Home Assistant, mqtt.<domain> MQTT over WebSocket). Container-to-container traffic stays on the compose network.",
+  "kind": "service",
+  "profile": "edge",
+  "compose": "apps/edge/docker-compose.yml",
+  "services": ["edge"],
+  "files": [],
+  "depends_on": [],
+  "default": true,
+  "ports": {"http": 8099},
+  "hosts": {
+    "api": {"what": "runtime API (/rapi/*, Swagger UI at /rapi/docs)", "probe": "/rapi/health"},
+    "sim": {"what": "simulator dashboard and REST API", "probe": "/api/status"},
+    "ha": {"what": "Home Assistant (also its websocket API)", "probe": "/manifest.json"},
+    "mqtt": {"what": "MQTT over WebSocket (subprotocol mqtt, path /mqtt)", "probe": null}
+  }
+}

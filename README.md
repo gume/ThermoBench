@@ -116,16 +116,24 @@ curl -sL https://raw.githubusercontent.com/gume/ThermoBench/main/install.sh | sh
 #    -> if a default port is taken there, set TB_PORT/TB_RUNTIME_PORT in
 #       /opt/thermobench/config/tb.env and run: bin/tbctl restart
 
-# 2. open your own tunnel to the runtime agent port (the API is unauthenticated,
-#    so keep it on localhost and never publish it):
-ssh -N -L 8081:localhost:8081 -L 8091:localhost:8091 user@<remote-ip>
+# 2. open one tunnel forward: the edge app puts every service behind a single port
+#    and picks them by Host name (the API is unauthenticated, so keep the tunnel on
+#    localhost and never publish that port):
+ssh -N -L 8099:localhost:8099 user@<remote-ip>
+#    -> http://sim.localhost:8099/          dashboard
+#       http://api.localhost:8099/rapi/docs runtime API
+#       http://ha.localhost:8099/           Home Assistant
+#       ws://mqtt.localhost:8099/mqtt       MQTT over WebSocket
+#    Forward 8081/8091 as well if you want bin/tbctl to use the plain ports:
+#    ssh -N -L 8081:localhost:8081 -L 8091:localhost:8091 -L 8099:localhost:8099 ...
 
 # 3. on the dev machine, point tbctl at that tunnel — this is the only channel
 #    it ever uses (no ssh, no rsync):
 echo 'TB_RUNTIME_URL=http://localhost:8091' >> config/tb.env
-bin/tbctl deploy                      # fetch + build + start the simulator app
+bin/tbctl deploy                      # fetch + build + start the default apps
 bin/tbctl apps                        # what is deployed, what runs
-curl -s http://localhost:8081/api/status
+bin/tbctl routes                      # the single door: one URL per service
+curl -s http://localhost:8081/api/status        # or: http://api.localhost:8099/rapi/health
 ```
 
 Everything the runtime manager does is one `/rapi/*` request, so anything that
@@ -253,6 +261,7 @@ folder (path traversal is rejected with 403).
 |---|---|
 | `GET /rapi/health` | agent info, mode, service folder |
 | `GET /rapi/status` | stack containers/processes + live simulator `/api/status` |
+| `GET /rapi/edge` | the single door: one route per Host name; `?probe=1` asks the edge for each |
 | `GET /rapi/logs?service=&tail=` | logs of a service (default simulator) |
 | `POST /rapi/install` | build the docker images of the deployed apps; run it before `up` when an app or a dependency appeared |
 | `POST /rapi/up` `·` `/rapi/down` `·` `/rapi/restart` | manage the stack: `down` stops the services but keeps the agent alive (`?all=1` tears down everything), `restart` recreates the services with current code/config (the agent excludes its own container) |
@@ -296,6 +305,7 @@ travel with the build:
 | [docs/SIMULATION.md](docs/SIMULATION.md) | what starting a simulation means, start/stop/restart, live vs stepped, speed, history, logs |
 | [docs/SCENARIO.md](docs/SCENARIO.md) | scenario file reference: components, ports, parameters, the `mqtt:` mapping, examples |
 | [docs/APPS.md](docs/APPS.md) | apps: what exists, deploy/up/down, ports, volumes, extra repositories, refreshing from GitHub |
+| [docs/EDGE.md](docs/EDGE.md) | one door: a single published port routed by Host name (`api.`, `sim.`, `ha.`, `mqtt.`), WebSocket MQTT, adding routes |
 | [docs/CONTROLLERS.md](docs/CONTROLLERS.md) | controllers (apps of kind `controller`): lifecycle, HeatpumpsN, local vs remote, writing your own |
 | [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md) | the Home Assistant app: onboarding and tokens over the API, the MQTT bridge, integration scripts, MCP, **customizing Home Assistant** |
 | [docs/API.md](docs/API.md) | the REST API as a workflow: build a scenario, upload, run, drive it |
@@ -409,7 +419,9 @@ bin/api-smoke.sh --list     # print the curl calls without running them
 | `TB_RUNTIME_URL` | empty | runtime API base URL, e.g. `http://localhost:8091` through your tunnel. Set = remote mode (HTTP only); empty = manage this machine |
 | `TB_SIM_URL` | `http://localhost:$TB_PORT` | where `tbctl api` / `tbctl shot` find the simulator |
 | `TB_PORT` | 8081 | published port of the simulator dashboard/API (8080 is often taken — check `ss -tln` on the target) |
-| `TB_RUNTIME_PORT` | 8091 | published port of the runtime agent (`/rapi/*`) — tunnel this one |
+| `TB_RUNTIME_PORT` | 8091 | published port of the runtime agent (`/rapi/*`) — only needed if you forward the plain ports |
+| `TB_EDGE_PORT` | 8099 | **the single door** (`apps/edge`): one published port for the whole stack — tunnel this one |
+| `TB_EDGE_DOMAIN` | `localhost` | name suffix the edge routes on: `api.`, `sim.`, `ha.`, `mqtt.` + this |
 | `TB_SCENARIO` | `scenarios/demo_house.yaml` | scenario file inside the folder |
 | `TB_APPS` | `simulator` | apps `POST /rapi/deploy` deploys when the body names none |
 | `TB_EXTRA_REPOS` | empty | extra app repositories searched for `apps/<name>/app.json` |

@@ -15,6 +15,10 @@ set -uo pipefail
 
 SIM="${TB_SIM_URL:-http://localhost:8081}"
 RAPI="${TB_RUNTIME_URL:-http://localhost:8091}"
+# the single door: one port, one name per service (needs the `edge` app)
+EDGE_PORT="${TB_EDGE_PORT:-8099}"
+EDGE="${TB_EDGE_URL:-http://localhost:$EDGE_PORT}"
+EDGE_DOMAIN="${TB_EDGE_DOMAIN:-localhost}"
 FULL=0
 LIST=0
 for arg in "$@"; do
@@ -29,9 +33,10 @@ done
 command -v curl >/dev/null || { echo "curl is required" >&2; exit 2; }
 command -v jq   >/dev/null || { echo "jq is required"   >&2; exit 2; }
 
-PASS=0; FAIL=0; FAILED=()
+PASS=0; FAIL=0; SKIP=0; FAILED=()
 
 pass() { PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; }
+skip() { SKIP=$((SKIP + 1)); printf '  skip  %s\n        %s\n' "$1" "${2:-}"; }
 fail() {
   FAIL=$((FAIL + 1)); FAILED+=("$1")
   printf '  FAIL  %s\n        %s\n' "$1" "$(printf '%s' "${2:-}" | head -c 300)"
@@ -73,7 +78,19 @@ text() {
   fi
 }
 
+# status <label> <expected-code> <url> [curl args...]     — for non-JSON answers
+status() {
+  local label="$1" want="$2" url="$3"; shift 3
+  if [ "$LIST" = 1 ]; then printf '  curl -sS -o /dev/null -w %%{http_code} %s %s | grep -qx %s\n' "$url" "$*" "$want"; return 0; fi
+  local got
+  # stderr goes away: a websocket upgrade legitimately ends in a curl timeout, and
+  # the status code curl saw is still on stdout
+  got="$(curl -sS -o /dev/null -w '%{http_code}' -m 15 "$@" "$url" 2>/dev/null)"
+  if [ "$got" = "$want" ]; then pass "$label"; else fail "$label" "HTTP $got (wanted $want)"; fi
+}
+
 section() { [ "$LIST" = 1 ] || printf '\n[%s]\n' "$1"; }
+
 
 # =================================================================================
 section "who is out there (tbctl status)"
@@ -180,6 +197,23 @@ callj "it is listed"                GET  "$RAPI/rapi/apps" \
       '[.external[].name] | index("api-smoke") != null'
 call  "unregister it again"         POST "$RAPI/rapi/apps/api-smoke/unregister"
 
+section "single door (edge app: one port, one name per service)"
+if [ "$LIST" = 0 ] && ! curl -sS -m 5 -o /dev/null "$EDGE/rapi/edge" 2>/dev/null; then
+  skip "the edge is not reachable" "$EDGE — forward TB_EDGE_PORT or: bin/tbctl deploy edge"
+else
+  callj "routes (host map)"        GET "$RAPI/rapi/edge" '.hosts | length == 4'
+  callj "routes, probed live"      GET "$RAPI/rapi/edge?probe=1" '.hosts[0].status.code'
+  call  "api.<domain> -> runtime API"   GET "$EDGE/rapi/health" -H "Host: api.$EDGE_DOMAIN"
+  call  "sim.<domain> -> simulator"     GET "$EDGE/api/status"  -H "Host: sim.$EDGE_DOMAIN"
+  status "ha.<domain> -> Home Assistant" 200 "$EDGE/manifest.json" -H "Host: ha.$EDGE_DOMAIN"
+  # mosquitto only completes the handshake for the "mqtt" subprotocol
+  status "mqtt.<domain> -> websocket"    101 "$EDGE/mqtt" -H "Host: mqtt.$EDGE_DOMAIN" \
+         -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+         -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Protocol: mqtt' \
+         -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=='
+  status "an unknown name gets the map"  200 "$EDGE/" -H "Host: nothing.$EDGE_DOMAIN"
+fi
+
 section "Home Assistant (tbctl ha)"
 call  "app status"                  GET  "$RAPI/rapi/ha"
 call  "integration scripts"         GET  "$RAPI/rapi/ha/scripts"
@@ -198,7 +232,9 @@ fi
 
 # =================================================================================
 [ "$LIST" = 1 ] && exit 0
-printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
+printf '\n%d passed, %d failed' "$PASS" "$FAIL"
+[ "$SKIP" -gt 0 ] && printf ', %d skipped' "$SKIP"
+printf '\n'
 if [ "$FAIL" -gt 0 ]; then
   printf 'failed: %s\n' "${FAILED[*]}" >&2
   exit 1

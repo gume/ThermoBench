@@ -44,6 +44,11 @@ services:
       TB_PORT: ${TB_PORT:-8081}
       # compose project of the app stack; containers are named <project>-<service>
       TB_STACK_PROJECT: ${TB_STACK_PROJECT:-thermobench}
+      # the single door (apps/edge): its published port, the name suffix, and the
+      # upstream of the runtime API as the edge sees it
+      TB_EDGE_PORT: ${TB_EDGE_PORT:-8099}
+      TB_EDGE_DOMAIN: ${TB_EDGE_DOMAIN:-localhost}
+      TB_EDGE_API_UP: ${TB_AGENT_CONTAINER:-thermobench-runtime}:8090
       # default scenario of the simulator app, and the ports of the add-on apps;
       # the agent passes its own environment on to every compose call
       TB_SCENARIO: ${TB_SCENARIO:-}

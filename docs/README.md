@@ -1,6 +1,6 @@
 # ThermoBench documentation
 
-Eight guides, all of them shipped with the build and readable from the running
+Nine guides, all of them shipped with the build and readable from the running
 simulator (`GET /api/guides` lists them, `GET /api/guides/<name>.md` returns one).
 
 | guide | what it answers |
@@ -9,6 +9,7 @@ simulator (`GET /api/guides` lists them, `GET /api/guides/<name>.md` returns one
 | [SIMULATION.md](SIMULATION.md) | what "starting a simulation" means, start/stop/restart, live vs stepped, speed, history, where the state lives, logs |
 | [SCENARIO.md](SCENARIO.md) | the scenario file: components, ports, connections, parameters, the `mqtt:` mapping, writing a component type |
 | [APPS.md](APPS.md) | the deployable units: what exists, deploy/up/down, updating from GitHub, writing your own app, ports and volumes |
+| [EDGE.md](EDGE.md) | one door for everything: a single published port, one name per service (`api.`, `sim.`, `ha.`, `mqtt.`), MQTT over WebSocket, adding a route |
 | [CONTROLLERS.md](CONTROLLERS.md) | controllers (apps of kind `controller`): what they are, lifecycle, starting HeatpumpsN, running one on another machine |
 | [HOME_ASSISTANT.md](HOME_ASSISTANT.md) | the Home Assistant app: start, onboard, tokens, the MQTT bridge, integration scripts, MCP, **customizing Home Assistant** |
 | [API.md](API.md) | the REST/MQTT surface as a workflow: build a scenario, upload it, run it, find controls and sensors |
@@ -24,6 +25,10 @@ prints the URLs for your current tunnel ports.
 |---|---|
 | install the runtime on the headless host | [GETTING_STARTED.md §1](GETTING_STARTED.md#1-install-the-runtime-on-the-target-host) |
 | open a tunnel and reach the dashboard | [GETTING_STARTED.md §2](GETTING_STARTED.md#2-connect-open-the-tunnel) |
+| reach everything through one port (and one tunnel forward) | [EDGE.md](EDGE.md) |
+| use my own domain instead of `*.localhost` | [EDGE.md](EDGE.md#use-your-own-domain) |
+| talk MQTT from a browser (WebSocket) | [EDGE.md](EDGE.md#mqtt-over-websocket) |
+| add another service to the single port | [EDGE.md](EDGE.md#add-a-route) |
 | push code to the runtime without git | [GETTING_STARTED.md §3](GETTING_STARTED.md#3-push-your-code-to-the-runtime-no-git-needed) |
 | start / stop / restart the simulation | [SIMULATION.md](SIMULATION.md#start-stop-restart) |
 | run it faster or slower than real time | [SIMULATION.md](SIMULATION.md#speed-and-time) and [SCENARIO.md](SCENARIO.md#time-and-speed) |

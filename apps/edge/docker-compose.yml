@@ -1,0 +1,26 @@
+# App: edge (Caddy), profile "edge".
+#
+#   bin/tbctl deploy edge              # deploys it; part of the default set
+#   bin/tbctl routes                   # the host map, with a live probe per route
+#
+# One published port for the whole stack: the Host header picks the service (see
+# apps/edge/Caddyfile). Nothing else needs to be reachable from outside.
+services:
+  edge:
+    image: ${TB_EDGE_IMAGE:-caddy:2-alpine}
+    container_name: ${TB_STACK_PROJECT:-thermobench}-edge
+    profiles: ["edge"]
+    restart: unless-stopped
+    ports:
+      - "${TB_EDGE_PORT:-8099}:80"   # the only port you need; tunnel this one
+    environment:
+      TB_EDGE_DOMAIN: ${TB_EDGE_DOMAIN:-localhost}
+      # upstreams on the compose network: override only if you renamed something
+      TB_EDGE_API_UP: ${TB_EDGE_API_UP:-thermobench-runtime:8090}
+      TB_EDGE_SIM_UP: ${TB_EDGE_SIM_UP:-simulator:8080}
+      TB_EDGE_HA_UP: ${TB_EDGE_HA_UP:-homeassistant:8123}
+      TB_EDGE_MQTT_UP: ${TB_EDGE_MQTT_UP:-mosquitto:9001}
+    volumes:
+      - ./apps/edge/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./volumes/edge/data:/data
+      - ./volumes/edge/config:/config

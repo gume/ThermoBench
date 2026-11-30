@@ -16,8 +16,9 @@
 # lives inside the folder this script runs from (the actual folder, never $HOME);
 # nothing is installed on the host OS.
 #
-# Env overrides: TB_REPO, TB_BRANCH, TB_PORT, TB_RUNTIME_PORT, TB_APPS, and
-# TB_RUNTIME_PROJECT/TB_AGENT_CONTAINER/TB_STACK_PROJECT for a second install.
+# Env overrides: TB_REPO, TB_BRANCH, TB_PORT, TB_RUNTIME_PORT, TB_EDGE_PORT,
+# TB_EDGE_DOMAIN, TB_APPS, and TB_RUNTIME_PROJECT/TB_AGENT_CONTAINER/
+# TB_STACK_PROJECT for a second install on the same host.
 # TB_HOME is always the folder the script runs from.
 set -eu
 
@@ -26,8 +27,11 @@ TB_REPO="${TB_REPO:-https://github.com/gume/ThermoBench}"
 TB_BRANCH="${TB_BRANCH:-main}"
 TB_PORT="${TB_PORT:-8081}"
 TB_STACK_PROJECT="${TB_STACK_PROJECT:-thermobench}"
+TB_EDGE_PORT="${TB_EDGE_PORT:-8099}"
+TB_EDGE_DOMAIN="${TB_EDGE_DOMAIN:-localhost}"
 TB_RUNTIME_PORT="${TB_RUNTIME_PORT:-8091}"
-TB_APPS="${TB_APPS:-simulator}"
+# the core app plus the single door; everything else is opt-in
+TB_APPS="${TB_APPS:-simulator edge}"
 
 log() { printf '[install] %s\n' "$*"; }
 die() { printf '[install] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -110,6 +114,9 @@ TB_HOST_DIR="$TB_HOME"
 : "\${TB_AGENT_CONTAINER:=$agent_name}"
 # compose project of the app stack (containers are <project>-<service>)
 : "\${TB_STACK_PROJECT:=$TB_STACK_PROJECT}"
+# the single door: one port for every service, chosen by Host name
+: "\${TB_EDGE_PORT:=$TB_EDGE_PORT}"
+: "\${TB_EDGE_DOMAIN:=$TB_EDGE_DOMAIN}"
 # apps deployed by \`POST /rapi/deploy\` with no body:
 TB_APPS="$TB_APPS"
 EOF
@@ -122,6 +129,7 @@ log "starting the runtime agent (its own compose project: thermobench-runtime)"
 TB_HOST_DIR="$TB_HOME" TB_RUNTIME_PORT="$TB_RUNTIME_PORT" TB_APPS="$TB_APPS" \
   TB_RUNTIME_PROJECT="${TB_RUNTIME_PROJECT:-thermobench-runtime}" \
   TB_AGENT_CONTAINER="$agent_name" TB_STACK_PROJECT="$TB_STACK_PROJECT" \
+  TB_EDGE_PORT="$TB_EDGE_PORT" TB_EDGE_DOMAIN="$TB_EDGE_DOMAIN" \
   docker compose -f docker-compose.runtime.yml up -d --build
 
 # ---- 6. wait for it -------------------------------------------------------------
@@ -145,7 +153,11 @@ echo "[install] runtime API:  http://<this-host>:$TB_RUNTIME_PORT/rapi/health   
 echo "[install] deploy apps:  curl -X POST localhost:$TB_RUNTIME_PORT/rapi/deploy"
 echo "[install]               bin/tbctl deploy            # simulator only (the default)"
 echo "[install]               bin/tbctl deploy mqtt heatpumpsn homeassistant"
-echo "[install] from your dev machine, open your own tunnel to the ports and run:"
+echo "[install] from your dev machine, one port is enough (the edge, TB_EDGE_PORT=$TB_EDGE_PORT):"
+echo "[install]   ssh -N -L $TB_EDGE_PORT:localhost:$TB_EDGE_PORT <host>"
+echo "[install]   http://api.$TB_EDGE_DOMAIN:$TB_EDGE_PORT/rapi/health"
+echo "[install]   http://sim.$TB_EDGE_DOMAIN:$TB_EDGE_PORT/"
+echo "[install] during development you may also forward the plain ports and run:"
 echo "[install]   ssh -N -L 8081:localhost:8081 -L $TB_RUNTIME_PORT:localhost:$TB_RUNTIME_PORT <host>"
 echo "[install]   echo 'TB_RUNTIME_URL=http://localhost:$TB_RUNTIME_PORT' >> <repo>/config/tb.env"
-echo "[install]   bin/tbctl deploy && bin/tbctl status"
+echo "[install]   bin/tbctl deploy && bin/tbctl status && bin/tbctl routes"

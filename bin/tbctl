@@ -36,10 +36,14 @@
 #   shot <url> <out.png>      screenshot of a page (needs the screenshot app)
 #   ha <action>               Home Assistant app: status|start|onboard|token <t>|
 #                             scripts|mcp|run <name> [json]
+#   edge [status|reload]      the single door: the host map with a live probe per
+#                             route (status), or apply an edited Caddyfile (reload)
+#   routes                    alias of `edge status`
 #   docs                      URLs of the API documentation
 #
 # Config (config/tb.env, all optional): TB_RUNTIME_URL, TB_RUNTIME_PORT (8091),
-# TB_SIM_URL (http://localhost:TB_PORT), TB_PORT (8081).
+# TB_SIM_URL (http://localhost:TB_PORT), TB_PORT (8081), TB_EDGE_PORT (8099),
+# TB_EDGE_DOMAIN (localhost), TB_EDGE_URL (http://localhost:TB_EDGE_PORT).
 set -euo pipefail
 
 TB_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -50,9 +54,13 @@ if [ -f "$TB_HOME/config/tb.env" ]; then . "$TB_HOME/config/tb.env"; fi
 : "${TB_RUNTIME_PORT:=8091}"
 : "${TB_RUNTIME_URL:=http://localhost:$TB_RUNTIME_PORT}"
 : "${TB_SIM_URL:=http://localhost:$TB_PORT}"
+: "${TB_EDGE_PORT:=8099}"
+: "${TB_EDGE_DOMAIN:=localhost}"
+: "${TB_EDGE_URL:=http://localhost:$TB_EDGE_PORT}"
 
 RAPI="${TB_RUNTIME_URL%/}"
 SIM="${TB_SIM_URL%/}"
+EDGE="${TB_EDGE_URL%/}"
 
 log() { printf '[tbctl] %s\n' "$*"; }
 die() { printf '[tbctl] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -222,6 +230,41 @@ cmd_ha() {
   echo
 }
 
+# The single door: ask the agent for the host map and, when it is running, probe
+# every route through it (the edge is reachable on localhost through the tunnel).
+cmd_routes() { cmd_edge status; }
+
+cmd_edge() {
+  local action="${1:-status}"
+  case "$action" in
+    reload)
+      log "reloading the Caddyfile in the edge container"
+      curl_q -X POST -H 'Content-Type: application/json' \
+        -d '{"service":"edge","cmd":"caddy reload --address 127.0.0.1:2019 --config /etc/caddy/Caddyfile --adapter caddyfile"}' \
+        "$RAPI/rapi/exec"
+      echo
+      return 0 ;;
+    status|""|routes) ;;
+    *) die "usage: tbctl edge [status|reload]" ;;
+  esac
+  local json
+  json="$(curl_q "$RAPI/rapi/edge?probe=1")"
+  if command -v jq >/dev/null 2>&1; then
+    printf '%s' "$json" | jq -r '
+      if .deployed | not then
+        "the edge app is not deployed: bin/tbctl deploy edge"
+      else
+        "edge: \(.url)   (domain \(.domain), port \(.port))",
+        (.hosts[] | "  \(.host)  -> \(.what)  [\(.status.code // .status.error // "-")]")
+      end'
+  else
+    printf '%s\n' "$json"
+  fi
+  if command -v jq >/dev/null 2>&1 && [ "$(printf '%s' "$json" | jq -r .deployed)" = "true" ]; then
+    echo "forward port $TB_EDGE_PORT to this host and open the names above"
+  fi
+}
+
 cmd_docs() {
   cat <<EOF
 Documentation endpoints (open in a browser through your tunnel):
@@ -233,9 +276,12 @@ Documentation endpoints (open in a browser through your tunnel):
   runtime agent   $RAPI/rapi/docs
                   $RAPI/rapi/openapi.json
   dashboard       $SIM/
+  single door     $EDGE/            api.$TB_EDGE_DOMAIN / sim.$TB_EDGE_DOMAIN /
+                  $EDGE/rapi/edge  ha.$TB_EDGE_DOMAIN / mqtt.$TB_EDGE_DOMAIN (ws)
+  edge routes     bin/tbctl routes   (or $RAPI/rapi/edge)
 Markdown docs in the repo: docs/README.md (index), docs/GETTING_STARTED.md,
-docs/SIMULATION.md, docs/SCENARIO.md, docs/APPS.md, docs/HOME_ASSISTANT.md,
-docs/API.md
+docs/EDGE.md (one port, host names), docs/SIMULATION.md, docs/SCENARIO.md,
+docs/APPS.md, docs/HOME_ASSISTANT.md, docs/API.md
 EOF
 }
 
@@ -251,7 +297,7 @@ case "$cmd" in
   stop)  cmd=down ;;
 esac
 case "$cmd" in
-  status|up|down|restart|refresh|logs|test|apps|deploy) "cmd_$cmd" "$@" ;;
+  status|up|down|restart|refresh|logs|test|apps|deploy|routes|edge) "cmd_$cmd" "$@" ;;
   restart-agent) cmd_restart_agent ;;
   app) cmd_app "$@" ;;
   push-api) cmd_push_api "$@" ;;

@@ -32,7 +32,7 @@ def test_health(client, sandbox):
     assert j["mode"] == "offline"
     assert j["tb_home"] == str(sandbox)
     assert j["host_dir"] == str(sandbox)  # offline: no container indirection
-    assert j["default_apps"] == ["simulator"]
+    assert j["default_apps"] == ["simulator", "edge"]   # core app + the single door
     assert j["apps"] == []                # nothing deployed in this sandbox
     assert j["available"] == []           # no apps/ folder either
 

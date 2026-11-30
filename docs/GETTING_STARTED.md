@@ -78,12 +78,33 @@ point it at `http://localhost:8092` for that one.
 
 ## 2. Connect: open the tunnel
 
+One forward is enough, because the `edge` app puts every service behind a single
+port and picks them by Host name:
+
+```bash
+ssh -N -L 8099:localhost:8099 user@<target-ip>
+```
+
+```
+http://sim.localhost:8099/            dashboard
+http://api.localhost:8099/rapi/docs   runtime API (Swagger)
+http://ha.localhost:8099/             Home Assistant
+ws://mqtt.localhost:8099/mqtt         MQTT over WebSocket
+```
+
+`*.localhost` resolves to `127.0.0.1` in Chrome, Edge and Firefox; other browsers
+need the four names in their hosts file (see [EDGE.md](EDGE.md)). Nothing answers
+on 8099 until the apps are deployed (§5), and the edge routes only to apps that
+are actually deployed — a `502` means "that app is not up".
+
+During development you may prefer the plain ports, which exist per app:
+
 ```bash
 ssh -N -L 8081:localhost:8081 -L 8091:localhost:8091 user@<target-ip>
 ```
 
-Port 8081 only answers once the simulator app is deployed (§5); the runtime API on
-8091 is there from the start.
+Port 8081 answers once the simulator app is deployed (§5); the runtime API on 8091
+is there from the start. Both are unauthenticated — keep the tunnel on localhost.
 
 You create this tunnel yourself; tbctl does not. The runtime API is
 unauthenticated, so keep the tunnel bound to localhost and never publish the agent
@@ -170,7 +191,7 @@ The installer only puts the runtime agent on the host. Everything else is an app
 you deploy through that same API — the simulator first, then whatever you need:
 
 ```bash
-bin/tbctl deploy                      # the default set: simulator
+bin/tbctl deploy                      # the default set: simulator + edge (the door)
 bin/tbctl deploy mqtt heatpumpsn      # a broker and the HeatpumpsN controller
 bin/tbctl deploy homeassistant        # Home Assistant + its bridge (mqtt comes along)
 bin/tbctl apps                        # what exists, what is deployed, what runs
