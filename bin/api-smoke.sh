@@ -141,8 +141,13 @@ callj "exec inside the simulator"   POST "$RAPI/rapi/exec" \
       -d '{"service":"simulator","cmd":"python3 -c \"import thermobench; print(thermobench.__name__)\""}'
 
 section "screenshot (tbctl shot)"
+# the screenshot app renders with a headless browser, so it is only there when deployed
+SHOT_STATE="$(curl -sS "$RAPI/rapi/apps" 2>/dev/null \
+  | jq -r '.apps[]? | select(.name == "screenshot") | .state' 2>/dev/null)"
 if [ "$LIST" = 1 ]; then
   printf '  curl -sS -o /tmp/api-smoke.png "%s/rapi/screenshot?url=http%%3A%%2F%%2Flocalhost%%3A%s%%2F"\n' "$RAPI" "$TB_PORT"
+elif [ "$SHOT_STATE" != "running" ]; then
+  skip "screenshot" "app not deployed — POST $RAPI/rapi/apps/screenshot/deploy"
 else
   code="$(curl -sS -o /tmp/api-smoke.png -w '%{http_code}' \
           "$RAPI/rapi/screenshot?url=http%3A%2F%2Flocalhost%3A${TB_PORT}%2F")"
@@ -174,7 +179,11 @@ call  "write a control"             POST "$SIM/api/components/boiler1/controls/s
 call  "its params"                  GET  "$SIM/api/components/boiler1/params"
 call  "write a param"               POST "$SIM/api/components/boiler1/params/hysteresis_c" \
       -H 'Content-Type: application/json' -d '{"value":2.0}'
-call  "history for the chart"       GET  "$SIM/api/history"
+call  "series for the chart"        GET  "$SIM/api/series"
+callj "event log (what happened)"   GET  "$SIM/api/history?limit=5" \
+      '(.events | length) > 0 and (.events[0].time | test("Z$"))'
+callj "the write is in the command log" GET "$SIM/api/commands?limit=5" \
+      '(.commands | length) > 0 and .commands[-1].ok'
 call  "diagram layout"              GET  "$SIM/api/diagram"
 text  "diagram as SVG"              "$SIM/api/diagram.svg" "<svg"
 call  "active scenario"             GET  "$SIM/api/scenario"
