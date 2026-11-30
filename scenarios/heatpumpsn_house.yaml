@@ -19,13 +19,15 @@
 #                         state/mixer_close           ON while the motor closes
 #   plant -> controller   sim/temp_boiler  sim/temp_mix  sim/temp_return
 #
-# Time base: dt 2 s per tick, 0.5 s wall clock -> 4x real time. The valve needs
-# 145 s of simulated time for a full stroke (pulse_rate = 1/145 per second).
+# Time base: dt 2 s per tick, 2 s wall clock -> 1x real time. That keeps every timer of
+# the controller (valve stroke 145 s, keep-alive 600 s, flush 30 s, after-run 300 s) on
+# the same clock as the plant. Raise the speed (tick_interval 0.5) if you only want to
+# see the plant respond faster, knowing the controller then runs in a different clock.
 name: heatpumpsn_house
 
 time:
   dt: 2
-  tick_interval: 0.5
+  tick_interval: 2.0
   max_dt: 10
   history: 7200
 

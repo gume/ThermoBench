@@ -136,6 +136,7 @@ def test_deadband_holds_the_valve_position(hpn):
     pos = ctrl.pos_est_dr
     assert 0.4 < pos < 0.85
     ctrl.set_temperature("mix", 35.5)            # inside the 2 K deadband
+    ctrl.gradient_mix = 0.0                      # the plant settled, no ramp
     run(ctrl, 10)
     assert ctrl.mix_motion is False
     assert ctrl.mix_target_pos == pytest.approx(pos, abs=0.02)

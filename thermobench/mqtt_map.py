@@ -57,6 +57,8 @@ class PublishRule:
 
 
 def parse_bool_payload(payload: Any) -> Optional[bool]:
+    if isinstance(payload, (bytes, bytearray)):
+        payload = payload.decode(errors="replace")
     text = str(payload).strip().lower()
     if text in TRUE_TOKENS:
         return True

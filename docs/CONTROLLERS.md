@@ -216,9 +216,12 @@ the pumps run and the floor circuit opens through a 30 s flush, the mixer tracks
 (`mosquitto_pub -t heatpumpsn/controller/cmd/heating_loop_1 -m OFF`) and its pump keeps
 running for 300 s while the heater follows the remaining demands.
 
-Timing note: the simulator runs at 4x (`dt 2` / `tick 0.5`) while the controller thinks
-in real seconds, so its valve dead-reckoning drifts from the simulated valve. The
-closed loop does not care — it controls on measured temperature.
+Timing note: the demo runs at 1x (`dt 2` / `tick_interval 2`), so the controller's
+wall-clock timers and the simulated valve/plant share one clock. If you accelerate the
+scenario (e.g. `tick_interval 0.5` = 4x), the controller keeps thinking in real seconds
+and its valve dead-reckoning drifts from the simulated valve; the closed loop keeps
+working because it controls on measured temperature, but positions and the flush/after-run
+windows no longer line up.
 
 ### Porting another controller
 

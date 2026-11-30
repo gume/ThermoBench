@@ -526,7 +526,12 @@ class MqttNode:
     def connect(self) -> None:
         import paho.mqtt.client as mqtt
 
-        client = mqtt.Client(client_id=self.cfg.client_id, clean_session=True)
+        # paho 2.x wants the callback API version; 1.x only knows the old signature
+        if hasattr(mqtt, "CallbackAPIVersion"):
+            client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
+                                 client_id=self.cfg.client_id, clean_session=True)
+        else:
+            client = mqtt.Client(client_id=self.cfg.client_id, clean_session=True)
         if self.cfg.mqtt_user:
             client.username_pw_set(self.cfg.mqtt_user, self.cfg.mqtt_pass)
         will = f"{self.cfg.base_topic}/status"
@@ -534,12 +539,23 @@ class MqttNode:
         client.on_connect = self._on_connect
         client.on_message = self._on_message
         self.client = client
-        client.connect(self.cfg.mqtt_host, self.cfg.mqtt_port, keepalive=30)
-        client.loop_start()
+        # the broker may live in a module container that starts later, or elsewhere
+        while True:
+            try:
+                client.connect(self.cfg.mqtt_host, self.cfg.mqtt_port, keepalive=30)
+                client.loop_start()
+                return
+            except Exception as e:
+                print(f"[hpn] mqtt connect to {self.cfg.mqtt_host}:{self.cfg.mqtt_port} "
+                      f"failed ({e}); retrying in 5s", flush=True)
+                time.sleep(5)
 
-    def _on_connect(self, client, userdata, flags, rc):
-        if rc != 0:
-            print(f"[hpn] mqtt connect rc={rc}", flush=True)
+    def _on_connect(self, client, userdata, flags, reason, properties=None):
+        failed = getattr(reason, "is_failure", None)
+        if failed is None:
+            failed = reason != 0
+        if failed:
+            print(f"[hpn] mqtt connect failed: {reason}", flush=True)
             return
         base = self.cfg.base_topic
         client.subscribe(f"{base}/cmd/#")

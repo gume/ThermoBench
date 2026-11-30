@@ -61,6 +61,12 @@ if [ -f "$TB_HOME/config/tb.env" ]; then . "$TB_HOME/config/tb.env"; fi
 : "${TB_EXTRA_REPOS:=}"
 : "${TB_MODE:=auto}"
 
+# docker compose interpolates ${VAR} from the environment, so the settings below must
+# be exported for the containers to see them (the runtime agent reads TB_MODULES to
+# know which module compose files and profiles belong to the stack).
+export TB_PORT TB_RUNTIME_PORT TB_SCENARIO TB_MODULES TB_MQTT_PORT TB_HA_PORT TB_MQTT_HOST
+export SHOT_URL HPN_HA_STUB HPN_FLOOR_SETPOINT HPN_TICK_S
+
 log() { printf '[tbctl] %s\n' "$*"; }
 die() { printf '[tbctl] ERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -102,6 +108,7 @@ warn_ports() {
       log "WARN: port $p is already in use on this host; pick a free port (ss -tln) and set it in config/tb.env"
     fi
   done
+  return 0
 }
 
 SSH_ARGS=(-p "$TB_SSH_PORT")
@@ -124,6 +131,7 @@ build_compose_args() {
       [ -f "$f" ] && COMPOSE_ARGS+=(-f "$f")
     done
   done
+  return 0   # the loops above leave a failing test as the function status
 }
 dc() { (cd "$TB_HOME" && docker compose "${COMPOSE_ARGS[@]}" "${PROFILE_ARGS[@]}" "$@"); }
 

@@ -162,7 +162,8 @@ The full, working example is the HeatpumpsN mapping in
 | goal | setting |
 |---|---|
 | watch a slow thermal plant | `dt: 5, tick_interval: 1.0` → 5x |
-| controller-in-the-loop demo | `dt: 2, tick_interval: 0.5` → 4x |
+| controller-in-the-loop demo | `dt: 2, tick_interval: 2` → 1x (external controller timers line up) |
+| faster plant response | `dt: 2, tick_interval: 0.5` → 4x (a real-time controller then runs in a different clock) |
 | manual stepping / tests | stop the clock, `POST /api/sim/step {"steps": N}` |
 
 Valve travel and controller timers are configured in seconds; keep `dt` small enough

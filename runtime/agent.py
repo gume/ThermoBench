@@ -604,18 +604,20 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
         now = time.time()
         remote = []
         fresh = {}
-        for name, entry in load_registry().items():
+        registry = load_registry()
+        for name, entry in registry.items():
             last = float(entry.get("last_seen", 0) or 0)
             age = now - last
+            if age > HEARTBEAT_TTL_S:
+                continue  # heartbeat stopped: the controller is gone
             item = dict(entry)
             item["name"] = name
             item["age_s"] = round(age, 1)
-            item["alive"] = age <= HEARTBEAT_TTL_S
+            item["alive"] = True
             item["source"] = "remote"
             remote.append(item)
-            if item["alive"]:
-                fresh[name] = entry
-        if len(fresh) != len(load_registry()):
+            fresh[name] = entry
+        if len(fresh) != len(registry):
             save_registry(fresh)  # drop entries whose heartbeat stopped
         return {"ok": True, "mode": app.config["MODE"],
                 "ttl_s": HEARTBEAT_TTL_S, "local": local,
