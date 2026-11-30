@@ -162,6 +162,15 @@ def agent_spec(tb_home, mode: str) -> dict:
                                    "parameters": [q("service", "compose service name; empty = all"),
                                                   q("tail", "lines (1..5000, default 200)")],
                                    "responses": {"200": o("log text")}}},
+            "/rapi/install": {"post": {"tags": ["stack"],
+                                       "summary": "Build what TB_MODULES needs (docker build / venv)",
+                                       "description": "The API form of `bin/tbctl install`: "
+                                                      "`docker compose build` for the core images "
+                                                      "and the enabled modules, or create/refresh "
+                                                      "`.venv` in venv mode. Nothing is installed "
+                                                      "on the host.",
+                                       "responses": {"200": o("build output"),
+                                                     "500": e("build failed")}}},
             "/rapi/up": {"post": {"tags": ["stack"], "summary": "Bring the stack up",
                                   "responses": {"200": o("compose output")}}},
             "/rapi/down": {"post": {"tags": ["stack"], "summary": "Stop the stack (keeps this agent)",
@@ -198,7 +207,15 @@ def agent_spec(tb_home, mode: str) -> dict:
             "/rapi/file": {"get": {"tags": ["code"], "summary": "Read or download one file",
                                    "parameters": [q("path", "relative file path"),
                                                   q("download", "1 = attachment")],
-                                   "responses": {"200": {"description": "file content"}}}},
+                                   "responses": {"200": {"description": "file content"}}},
+                           "delete": {"tags": ["code"], "summary": "Delete one file",
+                                      "description": "Cleanup counterpart of /rapi/upload "
+                                                     "(the smoke script uses it). Files "
+                                                     "only; confined to the service folder.",
+                                      "parameters": [q("path", "relative file path", True)],
+                                      "responses": {"200": o("removed"),
+                                                    "403": e("path outside the service folder"),
+                                                    "404": e("not a file")}}},
             "/rapi/upload": {"post": {"tags": ["code"], "summary": "Write one file (raw body)",
                                       "parameters": [q("path", "relative target path", True)],
                                       "requestBody": {"required": True, "content": {
@@ -396,41 +413,51 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
         The agent runs inside a container where TB_HOME is a bind mount (e.g.
         /srv/thermobench), but the daemon resolves relative bind sources on the
         host. Using the container path would make `docker compose` create empty
-        /srv/... folders on the host instead of mounting the service folder.
+        /srv/... folders on the host instead of mounting the service folder — and a
+        file bind mount (mosquitto.conf) then fails outright.
         """
         if app.config["MODE"] != "docker":
             return str(TB_HOME)
         cached = app.config.get("HOST_PROJECT_DIR", "unset")
         if cached != "unset":
             return cached
+        container_home = str(TB_HOME).rstrip("/")
+
+        def is_container_path(path: str) -> bool:
+            p = str(path).rstrip("/")
+            return p == container_home or p.startswith(container_home + "/")
+
+        # 1) authoritative: the host source of the mount that *is* TB_HOME. The daemon
+        #    reports host paths, so this cannot be the container view.
         result = None
-        name = project_name()
-        # 1) the compose plugin knows the host path of the project's config file
-        #    (works regardless of the bundled docker CLI version)
         try:
-            r = run(["docker", "compose", "ls", "--format", "json"], timeout=30)
-            for entry in json.loads(r.stdout or "[]"):
-                if name and entry.get("Name") == name:
-                    cfg = (entry.get("ConfigFiles") or "").split(",")[0].strip()
-                    if cfg:
-                        result = str(Path(cfg).parent)
-                        break
+            r = run(["docker", "inspect", os.uname().nodename, "--format",
+                     "{{range .Mounts}}{{.Source}}|{{.Destination}}{{println}}{{end}}"],
+                    timeout=30)
+            for line in (r.stdout or "").splitlines():
+                src, _, dst = line.partition("|")
+                if dst.strip().rstrip("/") == container_home and src.strip():
+                    result = src.strip()
+                    break
         except Exception:
             pass
-        # 2) fall back to the agent's own bind mounts
+
+        # 2) the compose plugin knows the host path of the project's config file. Only
+        #    usable when the project was last touched on the host: when the agent created
+        #    it, the recorded path is its own container path.
         if result is None:
             try:
-                r = run(["docker", "inspect", os.uname().nodename, "--format",
-                         "{{range .Mounts}}{{.Source}}|{{.Destination}}{{println}}{{end}}"],
-                        timeout=30)
-                want = str(TB_HOME).rstrip("/")
-                for line in (r.stdout or "").splitlines():
-                    src, _, dst = line.partition("|")
-                    if dst.strip().rstrip("/") == want:
-                        result = src.strip()
+                name = project_name()
+                r = run(["docker", "compose", "ls", "--format", "json"], timeout=30)
+                for entry in json.loads(r.stdout or "[]"):
+                    if name and entry.get("Name") == name:
+                        cfg = (entry.get("ConfigFiles") or "").split(",")[0].strip()
+                        if cfg and not is_container_path(cfg):
+                            result = str(Path(cfg).parent)
                         break
             except Exception:
                 pass
+
         if result is None:
             print("[runtime-agent] WARN: cannot determine the host path of the "
                   "service folder; compose operations are disabled", flush=True)
@@ -603,11 +630,53 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
         lines = log_file.read_text(errors="replace").splitlines()[-tail_n:]
         return jsonify({"ok": True, "service": service or "simulator", "logs": "\n".join(lines)})
 
+    @app.post("/rapi/install")
+    def install():
+        """Build what the current `TB_MODULES` need (the API form of `tbctl install`).
+
+        Docker mode: `docker compose build` for the core images and the enabled modules.
+        Venv mode: create/refresh `.venv` inside the service folder. Nothing is installed
+        on the host either way.
+        """
+        if app.config["MODE"] == "docker":
+            # Builds are client-side: the build contexts must be paths *this* container
+            # can see, so the project directory is TB_HOME here. The host path is only
+            # needed for `up`/`restart`, where the daemon resolves bind mounts.
+            r = run(["docker", "compose", *compose_args(str(TB_HOME)), "build"],
+                    timeout=1800)
+            return jsonify({"ok": r.returncode == 0, "mode": "docker",
+                            "output": (r.stdout + r.stderr)[-8000:]})
+        venv = TB_HOME / ".venv"
+        py = venv / "bin" / "python"
+        requirements = TB_HOME / "requirements.txt"
+        if not requirements.exists():
+            return err(f"no requirements.txt in {TB_HOME}; this does not look like the "
+                       "service folder", 500)
+        steps = []
+        if not py.exists():
+            r = run(["python3", "-m", "venv", str(venv)], timeout=300)
+            steps.append({"cmd": "venv create", "returncode": r.returncode,
+                          "output": (r.stdout + r.stderr)[-2000:]})
+            if r.returncode != 0:
+                return jsonify({"ok": False, "mode": "venv", "steps": steps}), 500
+        for args in (["pip", "install", "--quiet", "--upgrade", "pip"],
+                     ["pip", "install", "--quiet", "-r", str(TB_HOME / "requirements.txt")]):
+            r = run([str(venv / "bin" / "pip"), *args[1:]], timeout=1800)
+            steps.append({"cmd": " ".join(args), "returncode": r.returncode,
+                          "output": (r.stdout + r.stderr)[-2000:]})
+            if r.returncode != 0:
+                return jsonify({"ok": False, "mode": "venv", "steps": steps}), 500
+        return jsonify({"ok": True, "mode": "venv", "steps": steps})
+
     @app.post("/rapi/up")
     def up():
+        """Bring the stack up. The agent's own container is excluded: recreating it
+        from inside would kill the process that is answering this request."""
         if app.config["MODE"] == "docker":
-            r = dc("up", "-d")
-            return jsonify({"ok": r.returncode == 0, "output": (r.stdout + r.stderr)[-4000:]})
+            names = stack_services()
+            r = dc("up", "-d", *names) if names else dc("up", "-d")
+            return jsonify({"ok": r.returncode == 0, "services": names or "all",
+                            "output": (r.stdout + r.stderr)[-4000:]})
         return jsonify({"ok": True, "result": venv_up()})
 
     @app.post("/rapi/down")
@@ -962,6 +1031,18 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
             return err("binary file; use download=1", 415)
         return jsonify({"ok": True, "path": str(p.relative_to(TB_HOME)),
                         "size": len(data), "content": text})
+
+    @app.delete("/rapi/file")
+    def file_delete():
+        try:
+            p = safe_path(request.args.get("path", ""))
+        except ValueError as e:
+            return err(e, 403)
+        if not p.is_file():
+            return err("not a file", 404)
+        rel = str(p.relative_to(TB_HOME))
+        p.unlink()
+        return jsonify({"ok": True, "removed": rel})
 
     @app.post("/rapi/upload")
     def upload():

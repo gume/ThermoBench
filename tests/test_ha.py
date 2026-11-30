@@ -27,10 +27,16 @@ class FakeHa:
         self.tokens = {"access-token", "llat"}
         self.mcp_entry = None
         self.version = "2025.1.0"
+        # a real onboarded instance answers /api/ with 404 and drops /api/onboarding
+        self.onboarding_gone = False
 
     def __call__(self, method, url, body=None, headers=None, timeout=30):
         path = url.split("://", 1)[1].split("/", 1)[1]
         path = "/" + path
+        if method == "GET" and path == "/api/":
+            return 404, {"message": "not found"}
+        if self.onboarding_gone and method == "GET" and path == "/api/onboarding":
+            return 404, {"message": "not found"}
         self.calls.append((method, path, body))
         auth = (headers or {}).get("Authorization", "")
         token = auth.replace("Bearer ", "")
@@ -381,3 +387,30 @@ def test_numeric_controls_become_numbers_with_the_spec_range(discovered):
 def test_every_entity_hangs_off_one_device(discovered):
     assert {cfg["device"]["name"] for cfg in discovered.values()} == \
         {"ThermoBench demo_house"}
+
+
+def test_reachable_and_onboarded_when_the_wizard_endpoint_is_gone(manager, fake):
+    """A finished instance 404s /api/ and /api/onboarding: neither is a liveness probe."""
+    fake.steps = []
+    fake.onboarding_gone = True
+    st = manager.status()
+    assert st["reachable"] is True
+    assert st["onboarded"] is True            # no pending "user" step
+    assert st["onboarding_steps"] == []
+    assert st["error"] == ""
+
+
+def test_onboard_logs_in_when_the_wizard_endpoint_is_gone(manager, fake):
+    fake.steps = []
+    fake.onboarding_gone = True
+    out = manager.onboard("thermobench", "thermobench")
+    assert out["owner_created"] is False      # nothing to create: it logged in
+    assert out["token"]
+
+
+def test_unreachable_when_nothing_answers(tmp_path):
+    def dead(method, url, body=None, headers=None, timeout=30):
+        raise HaError("connection refused")
+    st = HaManager(tmp_path, url="http://ha.test:8123", http=dead).status()
+    assert st["reachable"] is False
+    assert "not reachable" in st["error"]

@@ -12,5 +12,4 @@ volumes
 install.sh
 Dockerfile
 .dockerignore
-docs
 *.md

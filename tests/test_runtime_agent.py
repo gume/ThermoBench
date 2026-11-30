@@ -175,3 +175,45 @@ def test_ha_mcp_status_venv_mode(client):
 def test_ha_mcp_status_can_hide_the_token(client):
     j = client.get("/rapi/ha/mcp?reveal=0").get_json()
     assert "token" not in j and "headers" not in j
+
+
+# ---- every tbctl operation has an API form ------------------------------------
+def test_delete_file_round_trip(client, sandbox):
+    """The cleanup counterpart of /rapi/upload (used by scripts/api-smoke.sh)."""
+    assert client.post("/rapi/upload?path=state/scratch.txt", data=b"x").status_code == 200
+    assert (sandbox / "state" / "scratch.txt").read_text() == "x"
+    j = client.delete("/rapi/file?path=state/scratch.txt").get_json()
+    assert j == {"ok": True, "removed": "state/scratch.txt"}
+    assert not (sandbox / "state" / "scratch.txt").exists()
+    assert client.delete("/rapi/file?path=state/scratch.txt").status_code == 404
+    assert client.delete("/rapi/file?path=../etc/passwd").status_code == 403
+
+
+def test_install_endpoint_reports_a_missing_service_folder(client, sandbox):
+    """venv mode: /rapi/install is the API form of `tbctl install`.
+
+    It refuses to touch a folder that is not the service folder (no requirements.txt),
+    instead of creating a half-populated .venv somewhere else.
+    """
+    r = client.post("/rapi/install")
+    assert r.status_code == 500
+    assert "requirements.txt" in r.get_json()["error"]
+    assert not (sandbox / ".venv").exists()
+
+
+def test_every_rapi_route_is_in_the_openapi_document(client):
+    """No endpoint without documentation: the smoke script and the docs rely on it."""
+    spec = client.get("/rapi/openapi.json").get_json()
+    documented = spec["paths"]
+    missing = []
+    for rule in client.application.url_map.iter_rules():
+        if not str(rule).startswith("/rapi"):
+            continue
+        path = rule.rule
+        for converter in ("<path:path>", "<path:name>", "<name>", "<service>", "<cid>"):
+            path = path.replace(converter, "{name}")
+        for method in rule.methods - {"HEAD", "OPTIONS"}:
+            entry = documented.get(path)
+            if not entry or method.lower() not in entry:
+                missing.append(f"{method} {path}")
+    assert not missing, f"undocumented routes: {sorted(set(missing))}"

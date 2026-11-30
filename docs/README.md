@@ -40,6 +40,8 @@ prints the URLs for your current tunnel ports.
 | enable only some containers | [MODULES.md](MODULES.md#enabling-and-disabling) |
 | add a module from another repository | [MODULES.md](MODULES.md#modules-from-another-repository) |
 | update the runtime from GitHub | [MODULES.md](MODULES.md#refreshing-from-github) |
+| do everything `bin/tbctl` does, over the API | [API.md](API.md#everything-binctl-does-over-the-api) |
+| check a runtime is healthy after an update | [API.md](API.md#the-smoke-script) — `bin/api-smoke.sh` |
 | run the tests (on the remote host, never here) | [GETTING_STARTED.md §7](GETTING_STARTED.md#7-run-the-test-suite-on-the-remote-host) |
 | debug: logs, files, screenshots, exec | [GETTING_STARTED.md §6](GETTING_STARTED.md#6-debug-info-files-and-screenshots-via-the-runtime-api) |
 

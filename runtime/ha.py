@@ -208,9 +208,15 @@ class HaManager:
         return self._http(method, self.url + path, body, headers)
 
     def reachable(self, timeout: float = 3.0) -> bool:
+        """Does Home Assistant answer at all?
+
+        Any status below 500 counts: an onboarded instance answers `/api/` with 404,
+        and `/api/onboarding` disappears once the wizard is complete, so neither can be
+        used as the liveness probe.
+        """
         try:
-            status, _ = self._http("GET", self.url + "/api/onboarding", None, None, timeout)
-            return status == 200
+            status, _ = self._http("GET", self.url + "/api/", None, None, timeout)
+            return status < 500
         except HaError:
             return False
 
@@ -229,6 +235,9 @@ class HaManager:
         run, so only the pending ones may be executed (it answers 403 otherwise).
         """
         status, data = self._call("GET", "/api/onboarding", auth=False)
+        if status == 404:
+            # the wizard ran and the endpoint is gone: nothing is pending
+            return []
         if status != 200 or not isinstance(data, list):
             raise HaError(f"cannot read the onboarding state ({status})")
         steps = []

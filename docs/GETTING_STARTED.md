@@ -161,6 +161,7 @@ bin/tbctl rapi "files?path="                           # list service folder
 bin/tbctl rapi "files?path=scenarios"
 bin/tbctl rapi "file?path=scenarios/demo_house.yaml"    # read a file
 bin/tbctl rapi "file?path=.run/simulator.log&download=1" -o sim.log   # download
+curl -s -X DELETE "http://localhost:8091/rapi/file?path=scenarios/scratch.yaml"   # delete
 curl -s -X POST http://localhost:8091/rapi/exec \
   -H 'Content-Type: application/json' \
   -d '{"service":"simulator","cmd":"python3 -c \"import thermobench; print(thermobench.__version__)\""}'
@@ -179,7 +180,12 @@ bin/tbctl ratest                 # POST /rapi/test  -> pytest in the simulator c
 bin/tbctl ratest "-q -k room_passive"
 ```
 
-Expected tail of the output: `115 passed`.
+Expected tail of the output: `174 passed`.
+
+After an update, `bin/api-smoke.sh` is the faster health check: 48 `curl` calls against
+both APIs (stack, scenario build + upload, simulation control, MQTT, controller pods,
+screenshots, Home Assistant), no pytest and no ssh. It cleans up after itself and exits
+non-zero on the first failure — see [API.md](API.md#the-smoke-script).
 
 ## 8. Explore the self-documenting API
 

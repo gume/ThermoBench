@@ -45,6 +45,7 @@ containers; without docker, `bin/tbctl` uses a python virtualenv inside the fold
 ├── docker-compose.yml         # simulator + runtime agent services
 ├── docker-entrypoint.sh       # container entrypoint (env-configured)
 ├── bin/tbctl                  # runtime manager (local + remote + tunnel workflows)
+├── bin/api-smoke.sh           # end-to-end health check of both APIs (curl + jq only)
 ├── config/tb.env.example      # all runtime settings (copy to config/tb.env)
 ├── thermobench/               # L1 simulation core (python package)
 │   ├── engine.py              #   tick loop, wiring, live mode, restart, history
@@ -234,12 +235,14 @@ folder (path traversal is rejected with 403).
 | `GET /rapi/health` | agent info, mode, service folder |
 | `GET /rapi/status` | stack containers/processes + live simulator `/api/status` |
 | `GET /rapi/logs?service=&tail=` | logs of a service (default simulator) |
+| `POST /rapi/install` | build the docker images (or create the `.venv`); run it before `up` when a new module or dependency appeared |
 | `POST /rapi/up` `·` `/rapi/down` `·` `/rapi/restart` | manage the stack: `down` stops the services but keeps the agent alive (`?all=1` tears down everything), `restart` recreates the services with current code/config (the agent excludes its own container) |
 | `POST /rapi/exec` `{"service","cmd"}` | run a debug command inside a container |
 | `POST /rapi/test?args=-q` | **run the pytest suite on the remote host** (inside the simulator container) |
 | `POST /rapi/refresh` | git pull (optional path) + restart |
 | `GET /rapi/files?path=` | list a folder in the service folder |
 | `GET /rapi/file?path=&download=1` | read / download a file |
+| `DELETE /rapi/file?path=` | delete a file inside the service folder (counterpart of `upload`) |
 | `POST /rapi/upload?path=` | write one file (raw body) |
 | `POST /rapi/upload-tar` | extract a tar/tar.gz of the code into the service folder (used by `tbctl push-api`) |
 | `GET /rapi/screenshot?url=&full=1` | screenshot of a page (needs the `screenshot` module); PNG also saved under `volumes/shots/` |
@@ -365,9 +368,18 @@ curl -s -X POST "http://localhost:8091/rapi/test?args=-q"
 bin/tbctl test                   # forwards to the remote when TB_HOST is set
 ```
 
-Expected: `168 passed` — components, engine, scenario validation, REST API, MQTT mapping
-and payloads, the HA bridge discovery contract, controller emulation, runtime agent, and
-the diagram layout.
+Expected: `174 passed` — components, engine, scenario validation, REST API, MQTT mapping
+and payloads, the HA bridge discovery contract, Home Assistant manager, controller
+emulation, runtime agent (including route/OpenAPI parity), and the diagram layout.
+
+The API itself has a smoke test that needs no pytest and no ssh — plain `curl` and `jq`
+against the two tunnel ports. Use it to check a runtime you just updated:
+
+```bash
+bin/api-smoke.sh            # 48 checks, exits non-zero on the first failure
+bin/api-smoke.sh --full     # + down/up of the whole stack
+bin/api-smoke.sh --list     # print the curl calls without running them
+```
 
 ## Configuration reference (`config/tb.env`)
 

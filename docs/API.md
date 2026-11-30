@@ -187,6 +187,75 @@ curl -s -X POST $RAPI/controllers/register -H 'Content-Type: application/json' \
 curl -s $RAPI/controllers | jq '.remote'    # alive while the heartbeat is < 120 s old
 ```
 
+## Everything `bin/tbctl` does, over the API
+
+`bin/tbctl` is a convenience wrapper: every operation is a `curl` call, and the two APIs
+are the only interface. The complete mapping:
+
+| `bin/tbctl …` | API |
+|---|---|
+| `status` | `GET /rapi/status` (containers + live simulator) and `GET /api/status` |
+| `ps` | `GET /rapi/status` → `.stack.containers` |
+| `install` | `POST /rapi/install` (build images / create `.venv`) |
+| `up` | `POST /rapi/up` |
+| `down` | `POST /rapi/down` (keeps the agent; `?all=1` tears down everything) |
+| `restart` | `POST /rapi/restart` |
+| `logs [svc]` | `GET /rapi/logs?service=…&tail=…` |
+| `test`, `ratest` | `POST /rapi/test?args=-q` (pytest inside the simulator container) |
+| `refresh` | `POST /rapi/refresh` (git pull + restart; 409 without a git clone) |
+| `push-api`, `sync`, `deploy` | `POST /rapi/upload-tar` (+ `POST /rapi/restart`) |
+| `ssh <cmd>` | `POST /rapi/exec` `{"service":…,"cmd":…}` |
+| `api <path>` | the simulator itself: `GET /api/<path>` |
+| `rapi <path>` | `GET /rapi/<path>` |
+| `shot <url> <out>` | `GET /rapi/screenshot?url=…&full=0` (PNG body) |
+| `controllers` | `GET /rapi/controllers` |
+| `ctl <name> up\|down` | `POST /rapi/controllers/<name>/up` · `/down` |
+| `ha status\|start\|onboard\|token\|scripts\|mcp\|run` | `GET /rapi/ha`, `POST /rapi/ha/start`, `/token`, `/onboard`, `GET /rapi/ha/scripts`, `POST /rapi/ha/scripts/<name>`, `GET /rapi/ha/mcp` |
+| `docs` | `GET /api/guides`, `GET /api/openapi.json`, `GET /rapi/openapi.json`, this file |
+| `tunnel`, `install-remote` | **not** API operations: they bootstrap *before* anything is running (`ssh -L`, `curl install.sh \| sh`) |
+
+Two details that only show up in practice:
+
+* run `POST /rapi/install` before `POST /rapi/up` when images are missing (a new module);
+  `up` starts what exists and does not build client-side contexts;
+* `up`, `down` and `restart` never recreate the agent's own container, so the HTTP request
+  you are waiting on always gets an answer.
+
+### The smoke script
+
+`bin/api-smoke.sh` does all of the above with plain `curl` and `jq`, checks every
+response, and prints a pass/fail line per operation:
+
+```bash
+bin/api-smoke.sh              # 48 checks: reads, build, restart, simulation control
+bin/api-smoke.sh --full       # + POST /rapi/down then /rapi/up (whole stack cycle)
+bin/api-smoke.sh --list       # print the curl calls, run nothing
+
+TB_SIM_URL=http://localhost:8081 TB_RUNTIME_URL=http://localhost:8091 bin/api-smoke.sh
+```
+
+It is idempotent — it cleans up the files it uploads, unregisters the controller it
+registers, and starts the simulation again at the end — so it can be pointed at a stack
+someone is using. It is also the fastest way to find out whether a runtime is healthy
+after an update: it covers both APIs, the screenshot module, the controller pods and Home
+Assistant, and it exits non-zero on the first failure.
+
+```
+$ bin/api-smoke.sh
+[who is out there (tbctl status)]
+  ok    runtime agent health
+  ok    stack + simulator status
+...
+[Home Assistant (tbctl ha)]
+  ok    module status
+  ok    integration scripts
+  ok    start the module
+  ok    republish the bridge
+  ok    MCP endpoint (token hidden)
+
+51 passed, 0 failed
+```
+
 ## Error shape
 
 Every error is JSON with the same shape:
