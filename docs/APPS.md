@@ -96,6 +96,64 @@ Changes under `runtime/` are the exception: the agent is a running process, so i
 needs `--restart-agent` (or `bin/tbctl restart-agent`) to load them. Those calls
 answer before the restart and then wait for `/rapi/health` to come back.
 
+## Versions and upgrades
+
+Every app carries a `version` in its `app.json`. Two numbers matter per app: the
+version the **code in the service folder** offers, and the version **installed** —
+the one recorded when the container was last built. They differ after you updated
+the sources, and that difference is what upgrades work on.
+
+```bash
+bin/tbctl versions                # runtime + every app: offered, installed, stale?
+```
+
+```
+runtime 1.2.0  (mode docker, branch main)
+  edge          1.1.0  installed 1.1.0  up to date
+  heatpumpsn    1.0.0  installed -      not deployed
+  simulator     1.2.0  installed 1.0.0  STALE
+```
+
+```bash
+bin/tbctl upgrade                 # rebuild + restart the stale ones
+bin/tbctl upgrade simulator edge  # or name them explicitly
+```
+
+| `bin/tbctl …` | API | effect |
+|---|---|---|
+| `versions` | `GET /rapi/versions` | the report above, plus `runtime` and the `stale` list |
+| `upgrade [app...]` | `POST /rapi/upgrade` | rebuild and recreate the apps whose version changed; unknown names are reported in `skipped`, not fatal |
+| `admin` | `GET /rapi/admin` | the page, whose *Upgrade stale apps* button is the same call |
+
+`upgrade` deploys; it does not fetch. New code has to arrive first — `push-api` from
+your working copy, or `refresh` from `TB_REPO` — otherwise the offered version is the
+old one and nothing is stale.
+
+### Bringing another deployment up to date
+
+Two things live on a host and they update differently: the **runtime agent** (plus
+`bin/`, `docs/`) comes from the installer, the **apps** come from the repository the
+agent fetches. Note that a second `install.sh` run *is* the upgrade path — it replaces
+the files it owns (`runtime/`, `bin/`, `docs/`, `docker-compose.runtime.yml`,
+`config/tb.env.example`) and leaves `volumes/`, `state/` and your `config/tb.env`
+alone.
+
+```bash
+# on that host, in the same service folder as the first install (nothing else changes)
+curl -fsSL https://raw.githubusercontent.com/gume/ThermoBench/main/install.sh | sh
+
+# then, from your machine through that deployment's tunnel
+bin/tbctl status                  # the agent answers with the new version
+bin/tbctl refresh                 # re-fetch app sources from TB_REPO, rebuild, restart
+bin/tbctl versions                # offered vs installed, per app
+bin/tbctl upgrade                 # anything still stale (e.g. an app refresh skipped)
+```
+
+`TB_BRANCH` decides which branch a deployment tracks (`main` by default), so a host
+you want on a development branch installs, refreshes and upgrades with
+`TB_BRANCH=dev` in its `config/tb.env`. A deployment that must not move is simply not
+refreshed — `upgrade` alone never downloads anything.
+
 ## Writing your own app
 
 An app is a folder with an `app.json` and, if it runs containers, a compose

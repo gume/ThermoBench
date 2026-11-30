@@ -209,13 +209,16 @@ create the tunnel). The complete mapping:
 | `restart` | `POST /rapi/restart` |
 | `logs [svc] [n]` | `GET /rapi/logs?service=…&tail=…` |
 | `test [args]` | `POST /rapi/test?args=…` (pytest inside the simulator container) |
-| `refresh` | `POST /rapi/refresh` (git pull + restart; 409 without a git clone) |
+| `refresh` | `POST /rapi/refresh` (re-download `TB_REPO`, rebuild, restart the deployed apps) |
 | `push-api` | `POST /rapi/upload-tar` (+ `POST /rapi/restart`) |
 | `api <path>` | the simulator itself: `GET /api/<path>` |
 | `rapi <path>` | `GET /rapi/<path>` |
 | `shot <url> <out>` | `GET /rapi/screenshot?url=…&full=0` (PNG body) |
 | `routes` | `GET /rapi/edge?probe=1` (the single door, one route per Host name) |
 | `apps` | `GET /rapi/apps` |
+| `versions` | `GET /rapi/versions` (runtime version, per-app offered vs installed, `stale`) |
+| `upgrade [app...]` | `POST /rapi/upgrade` (rebuild + recreate the apps whose `version` changed) |
+| `admin` | `GET /rapi/admin` (the HTML page; its button is `POST /rapi/upgrade`) |
 | `deploy [app...]` | `POST /rapi/deploy` |
 | `app <name> deploy\|up\|down` | `POST /rapi/apps/<name>/deploy` · `/up` · `/down` |
 | `ha status\|start\|onboard\|token\|scripts\|mcp\|run` | `GET /rapi/ha`, `POST /rapi/ha/start`, `/token`, `/onboard`, `GET /rapi/ha/scripts`, `POST /rapi/ha/scripts/<name>`, `GET /rapi/ha/mcp` |

@@ -39,6 +39,7 @@ services:
       - ./tests:/app/tests:ro
       - ./runtime:/app/runtime:ro
       - ./apps:/app/apps:ro          # app sources: controller + HA bridge code (tests import them)
+      - ./bin:/app/bin:ro            # the runtime client + smoke script (tests/test_tbctl.py reads them)
       - ./docs:/app/docs:ro          # the written guides, served at /api/guides
     environment:
       TB_SCENARIO: ${TB_SCENARIO:-scenarios/demo_house.yaml}

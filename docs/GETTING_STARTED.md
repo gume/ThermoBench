@@ -315,9 +315,33 @@ curl -s -X POST http://localhost:8090/api/components/boiler1/controls/setpoint \
 ```
 
 More: [API.md](API.md) (the workflow as curl calls), [SCENARIO.md](SCENARIO.md) (the file
-format), [SIMULATION.md](SIMULATION.md) (start/stop/speed/history) and
-[APPS.md](APPS.md) (what runs where). The full index is
-[docs/README.md](README.md).
+format), [SIMULATION.md](SIMULATION.md) (start/speed/history), [APPS.md](APPS.md) (what
+runs where, and how versions work). The full index is [docs/README.md](README.md).
+
+### The admin page
+
+`bin/tbctl admin` prints the URL; it is one HTML page served by the runtime itself, on
+the same port as everything else:
+
+```bash
+bin/tbctl admin                    # -> http://localhost:8090/rapi/admin
+open http://localhost:8090/rapi/admin
+```
+
+| panel | shows |
+|---|---|
+| Runtime | the runtime's own version and branch, and for every app the version the code offers, the version installed, and whether it is stale |
+| Apps | available vs deployed, per-app container state, the external registry |
+| Simulation | the live parameters of the running simulation |
+| Containers | what is running in the stack right now |
+| Events | what happened, with wall-clock and simulation time (`/api/history`) |
+| Commands | every control and parameter write: component, target, previous value, new value, source (`rest`, `mqtt`, …), duration (`/api/commands`) |
+| *Upgrade stale apps* | the button that runs `POST /rapi/upgrade` |
+
+It polls every few seconds, needs no build step and no CDN, so it also works behind your
+tunnel with no network from the host. Same data over the API when you want it in a
+script: `GET /rapi/versions`, `GET /rapi/apps`, `GET /rapi/status`, `GET /api/history`,
+`GET /api/commands`.
 
 ## 9. Run a controller app against the simulation
 

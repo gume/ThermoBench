@@ -55,9 +55,19 @@ TB_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # config/tb.env uses ":=" defaults, so real environment variables win over it
 if [ -f "$TB_HOME/config/tb.env" ]; then . "$TB_HOME/config/tb.env"; fi
-: "${TB_PORT:=8090}"                    # the one published port (the edge app)
+: "${TB_RUNTIME_URL:=http://localhost:8090}"
+# the simulator and the door are reached on the same port as the API, so a tunnel on
+# a non-default port (TB_RUNTIME_URL=http://localhost:8099) needs no other setting
+_hostport="${TB_RUNTIME_URL#*://}"
+_url_port="${_hostport%%/*}"
+_url_port="${_url_port##*:}"
+case "$_url_port" in
+  ''|*[!0-9]*) _url_port=8090 ;;       # no port in the URL: the published default
+esac
+unset _hostport
+: "${TB_PORT:=$_url_port}"
+unset _url_port
 : "${TB_EDGE_DOMAIN:=localhost}"
-: "${TB_RUNTIME_URL:=http://localhost:$TB_PORT}"
 : "${TB_SIM_URL:=http://localhost:$TB_PORT}"
 : "${TB_EDGE_URL:=http://localhost:$TB_PORT}"
 
