@@ -59,15 +59,18 @@ LANDING = """
 ThermoBench Home Assistant app
 
   GET  /rapi/ha                    app + Home Assistant status
-  POST /rapi/ha/start              deploy + start the app containers
+  POST /rapi/ha/start              deploy + start the app containers, then wire it
   POST /rapi/ha/onboard            create the owner user and a long-lived token
   POST /rapi/ha/token              adopt an existing long-lived token
   GET  /rapi/ha/scripts            the integration scripts
   POST /rapi/ha/scripts/<name>     run one (see GET /rapi/ha/scripts)
   GET  /rapi/ha/mcp                MCP endpoint + token for clients
 
-Steps usually run in this order: start -> onboard -> scripts/mqtt -> scripts/bridge
--> scripts/mcp (Home Assistant's Model Context Protocol server).
+`start` and `onboard` already run the chain a fresh instance needs (onboarding ->
+MQTT integration -> simulator entities -> HeatpumpsN entities and blueprint), so a
+client only has to call `/rapi/ha/start`. Re-run it any time with
+`POST /rapi/ha/scripts/wire`; the individual steps stay available as scripts, and
+`POST /rapi/ha/scripts/mcp` adds Home Assistant's Model Context Protocol server.
 """
 
 # Home Assistant creates long-lived tokens only over its websocket API
@@ -255,8 +258,14 @@ class HaManager:
     # ---- onboarding ----------------------------------------------------------
     def onboard(self, username: str | None = None, password: str | None = None,
                 name: str | None = None, language: str = DEFAULT_LANGUAGE,
-                lifespan: int = 3650, wait: float = 90.0) -> dict:
-        """Bring HA to a usable state and return a long-lived access token."""
+                lifespan: int = 3650, wait: float = 90.0,
+                wire: bool = True) -> dict:
+        """Bring HA to a usable state and return a long-lived access token.
+
+        ``wire`` continues into ``wire()`` (MQTT, bridge and controller entities) so a
+        client that only ever calls this route also ends up with entities. ``wire()``
+        passes False to avoid coming back here.
+        """
         username = username or self._state.get("username") or DEFAULT_USER
         password = password or self._state.get("password") or DEFAULT_PASSWORD
         name = name or "ThermoBench"
@@ -288,9 +297,12 @@ class HaManager:
                    token=data, created_at=time.time(), version=version,
                    owner_created=created)
         self._log(f"onboarded Home Assistant at {self.url} as {username}")
-        return {"url": self.url, "port": self.port, "username": username,
-                "token": data, "version": version, "owner_created": created,
-                "steps_completed": finished}
+        out = {"url": self.url, "port": self.port, "username": username,
+               "token": data, "version": version, "owner_created": created,
+               "steps_completed": finished}
+        if wire:
+            out["wiring"] = self.wire({})
+        return out
 
     def _finish_wizard(self, access_token: str) -> list[str]:
         """Complete the wizard steps that follow the owner user (best effort).
@@ -515,6 +527,77 @@ class HaManager:
             out["headers"] = {"Authorization": f"Bearer {token}"}
         return out
 
+    # ---- wiring --------------------------------------------------------------
+    def mqtt_entry(self) -> dict | None:
+        """The MQTT config entry, when Home Assistant has one and it is loaded."""
+        status, entries = self._call("GET", "/api/config/config_entries/entry")
+        if status != 200 or not isinstance(entries, list):
+            return None
+        for entry in entries:
+            if isinstance(entry, dict) and entry.get("domain") == "mqtt":
+                return entry
+        return None
+
+    def wire(self, params: dict | None = None) -> dict:
+        """Bring a running Home Assistant to the state a client expects.
+
+        Onboarding -> MQTT integration -> simulator entities -> HeatpumpsN. Every
+        step is idempotent and reported, never fatal: a client that calls
+        ``POST /rapi/ha/start`` gets a usable Home Assistant without knowing this
+        list, and one that cares can see exactly what happened.
+
+        Without the MQTT integration Home Assistant accepts the bridge's discovery
+        messages and ignores them, which looks like "no entities" from the outside —
+        that is why this runs on every start.
+        """
+        params = params or {}
+        out: dict = {"steps": {}}
+        if not self.reachable():
+            return {**out, "wired": False,
+                    "reason": f"Home Assistant not reachable at {self.url}"}
+        if not self.token or not self._version():
+            # no token, or one Home Assistant no longer accepts (it revokes them on a
+            # reset): log in again rather than reporting "wired" with dead entities
+            try:
+                self.onboard(username=params.get("username"),
+                             password=params.get("password"), name=params.get("name"),
+                             language=params.get("language") or DEFAULT_LANGUAGE,
+                             wait=float(params.get("wait") or 90), wire=False)
+                out["steps"]["onboard"] = (
+                    "created the owner user and a token" if self._state.get("owner_created")
+                    else "logged in and refreshed the token")
+            except HaError as e:
+                return {**out, "wired": False, "reason": f"onboarding failed: {e}"}
+        entry = self.mqtt_entry()
+        if entry is not None:
+            out["steps"]["mqtt"] = f"already configured ({entry.get('state')})"
+        else:
+            try:
+                result = self.script_mqtt(params.get("mqtt") or {})
+                out["steps"]["mqtt"] = f"added broker {result.get('broker')}:{result.get('port')}"
+                # discovery only flows once the integration is loaded and connected
+                for _ in range(20):
+                    entry = self.mqtt_entry()
+                    if entry is not None and entry.get("state") == "loaded":
+                        break
+                    time.sleep(0.5)
+            except HaError as e:
+                out["steps"]["mqtt"] = f"failed: {e}"
+        try:
+            out["steps"]["bridge"] = self.script_bridge({})
+        except HaError as e:
+            out["steps"]["bridge"] = f"failed: {e}"
+        try:
+            out["steps"]["heatpumpsn"] = self.script_heatpumpsn(
+                {"entities": True, "blueprint": params.get("blueprint", True),
+                 "lenient": True})
+        except HaError as e:
+            out["steps"]["heatpumpsn"] = f"failed: {e}"
+        out["wired"] = all(not isinstance(v, str) or not v.startswith("failed")
+                           for v in out["steps"].values())
+        self._log("wired Home Assistant: " + ", ".join(sorted(out["steps"])))
+        return out
+
     # ---- status --------------------------------------------------------------
     def status(self, reveal: bool = False) -> dict:
         steps: list[str] | None = None
@@ -538,6 +621,9 @@ class HaManager:
             "onboarding_steps": steps,
             "username": self._state.get("username", ""),
             "token_set": bool(self.token),
+            # a stored token that Home Assistant rejects is worse than none: the
+            # scripts look configured and nothing works
+            "token_valid": (bool(version) if reachable and self.token else None),
             "version": version or self._state.get("version", ""),
             "error": error,
             "mcp": {"url": self.mcp_url(public=True),
@@ -549,18 +635,31 @@ class HaManager:
         return out
 
     # ---- app lifecycle -------------------------------------------------------
-    def start(self) -> dict:
-        """Deploy/start the app containers (through the agent's compose driver)."""
+    def start(self, params: dict | None = None) -> dict:
+        """Deploy/start the app containers and wire what a client expects.
+
+        Starting the app is the moment a stack goes from "containers running" to
+        "usable": the owner user and token, the MQTT integration, the simulator
+        entities and the HeatpumpsN controller entities. That happens here so a
+        client does not have to know the sequence.
+        """
         if self._stack_up is None:
             raise HaError("this runtime has no compose driver; deploy the app with "
                           "bin/tbctl app homeassistant deploy on the host")
         out = self._stack_up()
         self.wait_ready(timeout=120)
-        return {"started": True, "output": out, **self.status()}
+        wired = self.wire(params or {})
+        return {"started": True, "output": out, **wired, **self.status()}
 
     # ---- scripts -------------------------------------------------------------
     def scripts(self) -> list[dict]:
         return [
+            {"name": "wire", "description":
+                "Everything a fresh instance needs, idempotent: onboarding + token, "
+                "the MQTT integration, the simulator entities and the HeatpumpsN "
+                "controller entities + blueprint (params: blueprint=false to skip the "
+                "download, mqtt={broker, port} to point at another broker). App start "
+                "and onboarding already run this."},
             {"name": "mqtt", "description":
                 "Add the MQTT integration pointing at the stack broker, with discovery "
                 "enabled (params: broker, port, username, password, discovery_prefix)."},
@@ -583,6 +682,7 @@ class HaManager:
     def run_script(self, name: str, params: dict | None = None) -> dict:
         params = params or {}
         handlers = {
+            "wire": self.wire,
             "mqtt": self.script_mqtt,
             "bridge": self.script_bridge,
             "heatpumpsn": self.script_heatpumpsn,
@@ -592,7 +692,7 @@ class HaManager:
         handler = handlers.get(name)
         if handler is None:
             raise HaError(f"unknown script '{name}'; available: {sorted(handlers)}")
-        if not self.token and name != "onboard":
+        if not self.token and name not in ("onboard", "wire"):
             raise HaError("no Home Assistant token yet; run POST /rapi/ha/onboard or "
                           "POST /rapi/ha/token first")
         return {"script": name, "ok": True, **handler(params)}
@@ -666,14 +766,12 @@ class HaManager:
                 "entities appear under the ThermoBench device in Home Assistant"}
 
     def script_heatpumpsn(self, params: dict) -> dict:
-        url = params.get("url") or HEATPUMPSN_BLUEPRINT_URL
-        target = self.config_dir / HEATPUMPSN_BLUEPRINT_REL
-        content = self._fetch(url)
-        if "blueprint:" not in content:
-            raise HaError(f"{url} does not look like a blueprint")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content)
-        installed = [str(target.relative_to(self.config_dir))]
+        """Entities first (local, always possible), the blueprint best effort.
+
+        The blueprint comes from the HeatpumpsN repository, so a runtime without
+        outbound network still gives Home Assistant the entities and simply reports
+        the download failure instead of failing the whole script.
+        """
         detail: dict = {}
         if params.get("entities", True):
             if self._exec_in is None:
@@ -681,10 +779,27 @@ class HaManager:
             else:
                 rc, out = self._exec_in(
                     "ha-bridge", ["python3", "/app/controller_entities.py"],
-                    env={"HPN_BASE_TOPIC": params.get("base_topic") or "heatpumpsn/controller"})
+                    env={"HPN_BASE_TOPIC": params.get("base_topic") or "heatpumpsn/controller",
+                         "HPN_ENTITIES_IF_PRESENT":
+                             "1" if params.get("if_present", True) else "0"})
                 detail["entities"] = {"returncode": rc, "output": out.strip()}
-        # make HA re-read blueprints and automations
-        status, _ = self._call("POST", "/api/services/automation/reload", {})
-        detail["reloaded"] = status in (200, 201)
+        installed: list[str] = []
+        if params.get("blueprint", True):
+            url = params.get("url") or HEATPUMPSN_BLUEPRINT_URL
+            target = self.config_dir / HEATPUMPSN_BLUEPRINT_REL
+            try:
+                content = self._fetch(url)
+                if "blueprint:" not in content:
+                    raise HaError(f"{url} does not look like a blueprint")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content)
+                installed.append(str(target.relative_to(self.config_dir)))
+                # make HA re-read blueprints and automations
+                status, _ = self._call("POST", "/api/services/automation/reload", {})
+                detail["reloaded"] = status in (200, 201)
+            except (HaError, OSError) as e:
+                if not params.get("lenient"):
+                    raise HaError(f"cannot install the blueprint: {e}") from e
+                detail["blueprint_error"] = f"{e} (entities are unaffected)"
         return {"blueprint": HEATPUMPSN_BLUEPRINT_REL, "source": HEATPUMPSN_REPO,
                 "installed": installed, **detail}

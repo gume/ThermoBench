@@ -210,7 +210,13 @@ def agent_spec(tb_home, mode: str) -> dict:
                         "lifespan": {"type": "integer", "description": "token days, default 3650"},
                         "wait": {"type": "number", "description": "seconds to wait, default 90"}},
                        example={"username": "thermobench", "password": "thermobench"})
-    script_body = obj({"broker": {"type": "string"}, "port": {"type": "integer"}})
+    script_body = obj({"broker": {"type": "string"}, "port": {"type": "integer"},
+                       "blueprint": {"type": "boolean",
+                                     "description": "false skips the HeatpumpsN download"},
+                       "entities": {"type": "boolean",
+                                    "description": "false skips the controller entities"},
+                       "base_topic": {"type": "string",
+                                      "description": "controller topic prefix"}})
 
     return {
         "openapi": "3.0.3",
@@ -436,8 +442,12 @@ def agent_spec(tb_home, mode: str) -> dict:
                 "tags": ["homeassistant"],
                 "summary": "Deploy and start the Home Assistant app",
                 "description": "Deploys `mqtt` and `homeassistant` if they are not deployed "
-                               "yet, then waits until Home Assistant answers.",
-                "responses": {"200": o("compose output + status"),
+                               "yet, waits until Home Assistant answers, then wires it: owner "
+                               "user and token, MQTT integration with discovery, the simulator "
+                               "entities and the HeatpumpsN controller entities. Every step is "
+                               "idempotent and reported under `steps`.",
+                "requestBody": body(script_body, {}, required=False),
+                "responses": {"200": o("compose output, wiring steps + status"),
                               "400": e("compose unavailable")}}},
             "/rapi/ha/onboard": {"post": {
                 "tags": ["homeassistant"],
@@ -476,11 +486,13 @@ def agent_spec(tb_home, mode: str) -> dict:
             "/rapi/ha/scripts/{name}": {"post": {
                 "tags": ["homeassistant"],
                 "summary": "Run an integration script",
-                "description": "`mqtt` adds the MQTT integration (broker, discovery), `bridge` "
-                               "republishes the simulator entities, `heatpumpsn` installs the "
-                               "HeatpumpsN blueprint and controller entities, `onboard` is the "
-                               "same as POST /rapi/ha/onboard. The body is passed to the script "
-                               "as parameters.",
+                "description": "`wire` does the whole chain idempotently (onboarding, MQTT, "
+                               "simulator entities, HeatpumpsN entities and blueprint) and is "
+                               "what `start` runs, `mqtt` adds the MQTT integration (broker, "
+                               "discovery), `bridge` republishes the simulator entities, "
+                               "`heatpumpsn` installs the HeatpumpsN blueprint and controller "
+                               "entities, `onboard` is the same as POST /rapi/ha/onboard. The "
+                               "body is passed to the script as parameters.",
                 "parameters": [p("name")],
                 "requestBody": body(script_body, {"broker": "mosquitto", "port": 1883},
                                     required=False),
@@ -1456,8 +1468,9 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
 
     @app.post("/rapi/ha/start")
     def ha_start():
+        body = request.get_json(silent=True) or {}
         try:
-            return jsonify({"ok": True, **HA.start()})
+            return jsonify({"ok": True, **HA.start(body)})
         except Exception as e:
             return err(e, 400)
 
@@ -1469,7 +1482,8 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
                 username=body.get("username"), password=body.get("password"),
                 name=body.get("name"), language=body.get("language") or "en",
                 lifespan=int(body.get("lifespan") or 3650),
-                wait=float(body.get("wait") or 90))})
+                wait=float(body.get("wait") or 90),
+                wire=_truthy(body.get("wire", True)))})
         except Exception as e:
             return err(e, 400)
 

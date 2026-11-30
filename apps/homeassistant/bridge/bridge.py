@@ -34,6 +34,9 @@ PREFIX = os.environ.get("TB_MQTT_PREFIX", "thermobench").strip("/")
 DISCOVERY = os.environ.get("HA_DISCOVERY_PREFIX", "homeassistant").strip("/")
 INTERVAL = float(os.environ.get("BRIDGE_INTERVAL", "10"))
 ONESHOT = os.environ.get("BRIDGE_ONESHOT", "").lower() in ("1", "true", "yes")
+# the HeatpumpsN controller contract gets entities too; 0 when the real firmware is
+# on the network, because that publishes its own discovery entries
+HPN_ENTITIES = os.environ.get("HPN_ENTITIES", "1").lower() not in ("0", "false", "no")
 
 # unit -> (device_class, state_class) for the entities that have one
 UNITS = {
@@ -116,6 +119,7 @@ class Bridge:
         self.sim_time = None
         self.published: dict[str, str] = {}      # discovery topic -> payload
         self.existing: set[str] = set()          # discovery topics found on the broker
+        self.controller_done = not HPN_ENTITIES  # HeatpumpsN entities published?
         self.client = mqtt_client("thermobench-ha-bridge")
         self.client.reconnect_delay_set(min_delay=1, max_delay=30)
         self.client.on_connect = self._on_connect
@@ -257,6 +261,33 @@ class Bridge:
                 out[topic] = cfg
         return out
 
+    def publish_controller(self) -> dict:
+        """Give the HeatpumpsN controller entities, once it is there.
+
+        The controller app publishes its own contract, but nothing in Home Assistant
+        knows about it until someone publishes discovery configs. Doing it here means
+        a fresh stack shows the controller without any extra step, and a stack
+        without it shows nothing at all.
+        """
+        if self.controller_done:
+            return {"skipped": True}
+        try:
+            import controller_entities
+        except Exception as e:                  # pragma: no cover - packaging error
+            self.controller_done = True
+            log(f"controller entities unavailable: {e}")
+            return {"error": str(e)}
+        try:
+            info = controller_entities.publish(if_present=True, log=log)
+        except Exception as e:
+            # the broker may be there while MQTT is still settling; try next cycle
+            log(f"controller entities failed: {e}")
+            return {"error": str(e)}
+        if info.get("published"):
+            self.controller_done = True
+            log(f"heatpumpsn: {info['published']} entities from {info['base_topic']}")
+        return info
+
     def sync(self) -> dict:
         """Publish what changed; retire the entities that disappeared."""
         status = api("/api/status")
@@ -289,6 +320,7 @@ class Bridge:
         while not _stop:
             try:
                 info = self.sync()
+                info["controller"] = self.publish_controller()
                 if ONESHOT:
                     time.sleep(0.5)
                     log(f"done: {info}")

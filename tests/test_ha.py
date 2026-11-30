@@ -26,6 +26,7 @@ class FakeHa:
         self.calls = []
         self.tokens = {"access-token", "llat"}
         self.mcp_entry = None
+        self.mqtt_entry = None
         self.version = "2025.1.0"
         # a real onboarded instance answers /api/ with 404 and drops /api/onboarding
         self.onboarding_gone = False
@@ -85,17 +86,19 @@ class FakeHa:
             step = "user" if handler == "mcp_server" else "broker"
             return 200, {"flow_id": flow_id, "type": "form", "step_id": step}
         if method == "POST" and path == "/api/config/config_entries/flow/mqtt-1":
+            self.mqtt_entry = {"domain": "mqtt", "entry_id": "mqtt-entry",
+                               "state": "loaded", "title": "MQTT"}
             return 200, {"type": "create_entry", "title": "MQTT",
-                         "result": {"entry_id": "abc"}}
+                         "result": {"entry_id": "mqtt-entry"}}
         if method == "POST" and path == "/api/config/config_entries/flow/mcp-1":
             self.mcp_entry = {"domain": "mcp_server", "entry_id": "mcp-entry",
                               "state": "loaded", "title": "All LLM APIs"}
             return 200, {"type": "create_entry", "title": "All LLM APIs",
                          "result": {"entry_id": "mcp-entry"}}
         if method == "GET" and path.startswith("/api/config/config_entries/entry"):
-            entries = [self.mcp_entry] if self.mcp_entry else []
-            if "domain=" in path and "mcp_server" not in path:
-                entries = []
+            entries = [e for e in (self.mcp_entry, self.mqtt_entry) if e]
+            if "domain=mcp_server" in path:
+                entries = [e for e in entries if e["domain"] == "mcp_server"]
             return 200, entries
         if method == "POST" and path == "/api/mcp":
             if token not in self.tokens:
@@ -414,3 +417,105 @@ def test_unreachable_when_nothing_answers(tmp_path):
     st = HaManager(tmp_path, url="http://ha.test:8123", http=dead).status()
     assert st["reachable"] is False
     assert "not reachable" in st["error"]
+
+
+# ---- wiring: what a client gets without asking for the steps ---------------------
+def wireable(manager):
+    """A manager that can exec into the containers, and a log of what it ran."""
+    ran = []
+
+    def exec_in(service, argv, env=None):
+        ran.append((service, argv, env or {}))
+        # the long-lived token is minted over the websocket, inside the HA container
+        if any("long_lived_access_token" in str(a) for a in argv):
+            return 0, '{"token": "llat"}'
+        return 0, "published 19 entities"
+
+    manager._exec_in = exec_in
+    return ran
+
+
+def mqtt_flows(fake):
+    return [c for c in fake.calls if c[1] == "/api/config/config_entries/flow"]
+
+
+def test_wire_onboards_adds_mqtt_and_publishes_both_entity_sets(manager, fake, tmp_path):
+    """A fresh instance must end up with entities without anyone running scripts."""
+    ran = wireable(manager)
+    assert manager.token == ""                     # nothing onboarded yet
+    out = manager.wire({})
+    assert out["wired"] is True
+    assert "created the owner user" in out["steps"]["onboard"]
+    assert "added broker mosquitto:1883" == out["steps"]["mqtt"]
+    assert out["steps"]["bridge"]["returncode"] == 0
+    assert out["steps"]["heatpumpsn"]["entities"]["returncode"] == 0
+    # the MQTT integration is what makes discovery work at all
+    assert fake.mqtt_entry is not None
+    services = [(c[0], c[1][-1]) for c in ran if c[0] == "ha-bridge"]
+    assert services == [("ha-bridge", "/app/bridge.py"),
+                        ("ha-bridge", "/app/controller_entities.py")]
+    assert ran[-1][2]["HPN_ENTITIES_IF_PRESENT"] == "1"
+
+
+def test_wire_is_idempotent(manager, fake):
+    wireable(manager)
+    manager.adopt_token("llat")
+    manager.wire({})
+    flows = mqtt_flows(fake)
+    out = manager.wire({})
+    assert out["steps"]["mqtt"].startswith("already configured")
+    assert mqtt_flows(fake) == flows               # no second config flow
+
+
+def test_wire_reports_an_unreachable_instance(tmp_path):
+    def dead(method, url, body=None, headers=None, timeout=30):
+        raise HaError("connection refused")
+    out = HaManager(tmp_path, url="http://ha.test:8123", http=dead).wire({})
+    assert out["wired"] is False
+    assert "not reachable" in out["reason"]
+
+
+def test_wire_keeps_the_entities_when_the_blueprint_cannot_be_fetched(manager, fake):
+    """The blueprint lives on GitHub; entities are local and must not depend on it."""
+    ran = wireable(manager)
+    manager.adopt_token("llat")
+
+    def offline(url):
+        raise HaError("network unreachable")
+
+    manager._fetch = offline
+    out = manager.wire({})
+    assert out["steps"]["heatpumpsn"]["entities"]["returncode"] == 0
+    assert "network unreachable" in out["steps"]["heatpumpsn"]["blueprint_error"]
+    assert "/app/controller_entities.py" in ran[-1][1]
+
+
+def test_start_wires_the_app(tmp_path, fake):
+    """POST /rapi/ha/start is the only call a client needs to make."""
+    started = []
+    manager = HaManager(tmp_path, url="http://ha.test:8123", port=8124, http=fake,
+                        fetch=lambda url: BLUEPRINT,
+                        stack_up=lambda: started.append("up") or "compose up")
+    wireable(manager)
+    out = manager.start({})
+    assert started == ["up"]
+    assert out["started"] is True
+    assert out["wired"] is True
+    assert out["steps"]["mqtt"] == "added broker mosquitto:1883"
+    assert out["token_set"] is True                # status is still reported
+    assert "token" not in out                      # ...without leaking the token
+
+
+def test_onboard_wires_unless_told_not_to(manager, fake):
+    wireable(manager)
+    out = manager.onboard()
+    assert out["wiring"]["wired"] is True
+    assert fake.mqtt_entry is not None
+
+
+def test_wire_is_a_script(manager, fake):
+    wireable(manager)
+    manager.adopt_token("llat")
+    out = manager.run_script("wire", {})
+    assert out["script"] == "wire"
+    assert out["wired"] is True

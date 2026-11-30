@@ -240,6 +240,26 @@ Settings, all optional, in `config/tb.env` on the runtime host:
 The controller has no host port and no dependency on the broker container: it retries until it
 can connect, so it also works against a broker on another machine.
 
+### Seeing it in Home Assistant
+
+The controller only speaks its MQTT contract; Home Assistant needs discovery configs to
+show anything. The bridge publishes them by itself: once `heatpumpsn/controller/status`
+says `online`, nineteen entities appear on one **HeatpumpsN Controller** device —
+three circuit switches (`cmd/heating_loop_1|2`, `cmd/floor_heating`), the three probes,
+mixer position/target/integrator/divergence, floor setpoint (also writable), the
+warm-up flush state, error code, and running flags for the three pumps and the heater.
+They are retained, so they survive a Home Assistant restart.
+
+| where | what |
+|---|---|
+| bridge | publishes the entities; `HPN_ENTITIES=0` turns that off (when the real firmware publishes its own) |
+| runtime | `POST /rapi/ha/scripts/heatpumpsn` does the same on demand and installs the keep-alive blueprint |
+| Home Assistant | the device is only created while the controller is online, so a stack without it shows no dead device |
+
+The keep-alive blueprint (`heating_keepalive.yaml`) is what repeats the circuit `ON`
+commands every few minutes; with it in place set `HPN_HA_STUB=0` so the controller stops
+emulating Home Assistant itself.
+
 ### Running the demo
 
 The demo scenario `scenarios/heatpumpsn_house.yaml` is built for it — six rooms on three

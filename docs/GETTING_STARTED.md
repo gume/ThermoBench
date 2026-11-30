@@ -347,17 +347,25 @@ simulated sensor and control into an HA entity.
 ```bash
 # from the dev machine: the app comes with mqtt (the bridge and discovery need it),
 # the latest HA image is pulled on the first start
-bin/tbctl ha start
+bin/tbctl ha start                          # deploy + start + wire (owner, MQTT, entities)
+bin/tbctl ha status                         # reachable, onboarded, token_valid
+```
 
-bin/tbctl ha status                         # reachable, not onboarded
-bin/tbctl ha onboard                        # owner "thermobench" + a long-lived token
-bin/tbctl ha run mqtt '{"broker":"mosquitto","port":1883}'   # add the MQTT integration
-bin/tbctl ha run bridge                     # push the entities now (it also does this every 10 s)
+`ha start` is the whole setup: it creates the owner `thermobench` with a long-lived
+token, adds the MQTT integration (without it Home Assistant silently drops every
+discovery message), pushes the simulator entities and publishes the HeatpumpsN
+controller entities. The steps are idempotent and reported in its answer; re-run them
+explicitly only if you want to:
+
+```bash
+bin/tbctl ha run wire                       # the same chain again
+bin/tbctl ha run mqtt '{"broker":"mosquitto","port":1883}'
+bin/tbctl ha run bridge                     # also runs every 10 s on its own
 ```
 
 Open <http://ha.localhost:8090/> — same tunnel, the door routes it. The
-device **ThermoBench heatpumpsn_house** has 18
-components (69 entities): room temperatures, boiler/radiator/floor/AC values as sensors,
+device **ThermoBench heatpumpsn_house** has 19
+components (72 entities): room temperatures, boiler/radiator/floor/AC values as sensors,
 the boiler, pump, mixer and AC controls as `switch`/`number`/`button` entities. The
 boiler has two switches: `switch.thermobench_heatpumpsn_house_boiler1_on` (master, on the
 whole run) and `…_boiler1_heat_request` (the one the controller's relay drives, so only
@@ -371,10 +379,13 @@ curl -s http://localhost:8090/api/components/ac_living/sensors  # -> {"heat_kw":
 ```
 
 Finally the HeatpumpsN Home Assistant files (blueprint from
-<https://github.com/gume/HeatpumpsN> + entities for the controller's own topics):
+<https://github.com/gume/HeatpumpsN> + entities for the controller's own topics). The
+entities are already there — the bridge publishes the controller's nineteen entities
+(three circuits, the probes, the mixer, the setpoint, the diagnostics) as soon as the
+controller answers on `heatpumpsn/controller/status`:
 
 ```bash
-bin/tbctl ha run heatpumpsn
+bin/tbctl ha run heatpumpsn                 # only the blueprint + a republish, if you want it by hand
 ```
 
 then Settings → Automations → Blueprints → *HeatpumpsN heating keep-alive* → create one

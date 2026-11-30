@@ -2,16 +2,20 @@
 
 The controller app (``apps/heatpumpsn``) speaks the same MQTT contract as the
 firmware: it consumes ``{base}/cmd/...`` and publishes ``{base}/state/...``. This
-one-shot publisher gives Home Assistant entities for that contract, so the
-HeatpumpsN blueprint (heating keep-alive) has switches to bind and the controller
-state is visible in HA.
+publisher gives Home Assistant entities for that contract, so the HeatpumpsN
+blueprint (heating keep-alive) has switches to bind and the controller state is
+visible in HA.
 
-It runs inside the bridge container, which already has an MQTT client:
+It runs inside the bridge container, which already has an MQTT client, and the
+bridge calls it by itself: once the controller answers on ``{base}/status`` its
+entities are published (retained, so they survive Home Assistant restarts).
 
     docker exec thermobench-ha-bridge python3 /app/controller_entities.py
 
-If you run the real firmware instead of the pod, it publishes its own discovery
-entries — skip this script, two sources would fight over the same entities.
+``publish(if_present=False)`` publishes them without waiting for a controller, which
+is what ``POST /rapi/ha/scripts/heatpumpsn`` does. If you run the real firmware
+instead of the pod, it publishes its own discovery entries — set ``HPN_ENTITIES=0``
+on the bridge, or two sources fight over the same entities.
 """
 from __future__ import annotations
 
@@ -26,6 +30,8 @@ MQTT_HOST = os.environ.get("MQTT_HOST", "mosquitto")
 MQTT_PORT = int(os.environ.get("MQTT_PORT", "1883"))
 BASE = os.environ.get("HPN_BASE_TOPIC", "heatpumpsn/controller").strip("/")
 DISCOVERY = os.environ.get("HA_DISCOVERY_PREFIX", "homeassistant").strip("/")
+
+_stop = False
 
 DEVICE = {
     "identifiers": ["heatpumpsn_controller"],
@@ -49,6 +55,8 @@ SENSORS = [
     ("mix_target_pos", "Mixer target position", "%", None),
     ("integrator", "Mixer integrator", "", None),
     ("divergence", "Control divergence", "", None),
+    ("mixer_pos_age", "Mixer position age", "s", None),
+    ("flush_state", "Warm-up flush state", "", None),
     ("system_error_code", "Error code", "", None),
 ]
 
@@ -126,27 +134,70 @@ def mqtt_client(client_id: str):
         return mqtt.Client(client_id=client_id, clean_session=True)
 
 
-def main() -> int:
+def controller_online(client, timeout: float = 3.0) -> bool:
+    """True when the controller answers on ``{base}/status`` (retained LWT)."""
+    seen: dict[str, str] = {}
+
+    def on_message(_client, _userdata, msg):
+        seen["status"] = (msg.payload or b"").decode(errors="replace").strip()
+
+    client.on_message = on_message
+    client.subscribe(f"{BASE}/status")
+    deadline = time.time() + timeout
+    while not _stop and "status" not in seen and time.time() < deadline:
+        time.sleep(0.1)
+    client.unsubscribe(f"{BASE}/status")
+    client.on_message = None
+    return seen.get("status", "").lower() == "online"
+
+
+def publish(if_present: bool = True, connect_timeout: float = 20.0,
+            log=print) -> dict:
+    """Publish the controller entities; idempotent and retained.
+
+    ``if_present`` waits for the controller to announce itself first, so a stack
+    without the heatpumpsn app never shows a dead HeatpumpsN device in Home
+    Assistant.
+    """
     client = mqtt_client("thermobench-hpn-entities")
-    deadline = time.time() + 20
+    deadline = time.time() + connect_timeout
     while True:
         try:
             client.connect(MQTT_HOST, MQTT_PORT, keepalive=30)
             break
         except Exception as e:
             if time.time() > deadline:
-                print(f"[hpn-entities] MQTT unreachable at {MQTT_HOST}:{MQTT_PORT}: {e}",
-                      flush=True)
-                return 1
-            print(f"[hpn-entities] retrying MQTT ({e})", flush=True)
+                raise RuntimeError(f"MQTT unreachable at {MQTT_HOST}:{MQTT_PORT}: {e}")
+            log(f"[hpn-entities] retrying MQTT ({e})")
             time.sleep(2)
     client.loop_start()
-    topics = entities()
-    for topic, payload in topics.items():
-        client.publish(topic, payload, retain=True)
-    time.sleep(0.5)
-    client.loop_stop()
-    print(f"[hpn-entities] published {len(topics)} entities from {BASE}", flush=True)
+    try:
+        if if_present and not controller_online(client):
+            return {"published": 0, "reason": f"no controller online on {BASE}/status"}
+        topics = entities()
+        for topic, payload in topics.items():
+            client.publish(topic, payload, retain=True)
+        time.sleep(0.5)
+    finally:
+        client.loop_stop()
+        client.disconnect()
+    return {"published": len(topics), "base_topic": BASE}
+
+
+def main() -> int:
+    if_present = (os.environ.get("HPN_ENTITIES_IF_PRESENT", "1").lower()
+                  not in ("0", "false", "no"))
+    try:
+        info = publish(if_present=if_present,
+                       log=lambda m: print(m, flush=True))
+    except RuntimeError as e:
+        print(f"[hpn-entities] {e}", flush=True)
+        return 1
+    if info.get("published"):
+        print(f"[hpn-entities] published {info['published']} entities "
+              f"from {info['base_topic']}", flush=True)
+    else:
+        print(f"[hpn-entities] nothing published: {info.get('reason')}", flush=True)
     return 0
 
 

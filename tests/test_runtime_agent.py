@@ -153,7 +153,8 @@ def test_ha_status_offline(client, sandbox):
 def test_ha_scripts_listing(client):
     j = client.get("/rapi/ha/scripts").get_json()
     names = [s["name"] for s in j["scripts"]]
-    assert names == ["mqtt", "bridge", "heatpumpsn", "mcp", "onboard"]
+    # wire is the whole chain; the rest are the individual steps
+    assert names == ["wire", "mqtt", "bridge", "heatpumpsn", "mcp", "onboard"]
     assert all(s["description"] for s in j["scripts"])
 
 

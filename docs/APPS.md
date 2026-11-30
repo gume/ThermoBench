@@ -140,6 +140,11 @@ Rules that keep it working with the agent:
 
 * `name` equals the folder name, and `profile` matches the profile in the compose
   fragment (default: the app name);
+* write build paths from the **service folder**, not from the app folder: compose
+  resolves them against the project directory, so `build: ./apps/ventilation` is
+  right and a plain `build: .` builds the simulator's Dockerfile — the app then runs
+  the wrong image while looking perfectly healthy (`tests/test_compose_apps.py` fails
+  on that);
 * talk to the simulator as `http://simulator:8080` and to the broker as
   `mosquitto:1883` — service names, not host ports. Retry on connect instead of
   relying on `depends_on`, so the app survives being started in any order;

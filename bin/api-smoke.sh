@@ -235,6 +235,35 @@ call  "onboard (idempotent)"         POST "$RAPI/rapi/ha/onboard" \
 call  "republish the bridge"        POST "$RAPI/rapi/ha/scripts/bridge"
 callj "MCP endpoint (token hidden)" GET  "$RAPI/rapi/ha/mcp?reveal=0" '.url'
 
+# The point of the bridge is entities a client can see in Home Assistant. Without the
+# MQTT integration Home Assistant quietly ignores every discovery message, so a
+# "bridge ran" check proves nothing: read the entities back through Home Assistant's
+# own API.
+section "entities are really in Home Assistant"
+HA_TOKEN="$(curl -sS "$RAPI/rapi/ha?reveal=1" 2>/dev/null | jq -r '.token // empty')"
+if [ "$LIST" = 1 ]; then
+  printf '  curl -sS -X POST "%s/rapi/ha/scripts/wire"\n' "$RAPI"
+  printf '  curl -sS -H "Host: ha.%s" -H "Authorization: Bearer $HA_TOKEN" %s/api/states\n' \
+         "$EDGE_DOMAIN" "$EDGE"
+elif [ -z "$HA_TOKEN" ]; then
+  skip "Home Assistant token" "run POST $RAPI/rapi/ha/onboard first"
+else
+  callj "wire (idempotent)"         POST "$RAPI/rapi/ha/scripts/wire" '.wired == true'
+  STATES="$(curl -sS -H "Host: ha.$EDGE_DOMAIN" -H "Authorization: Bearer $HA_TOKEN" \
+            "$EDGE/api/states" 2>/dev/null)"
+  if [ -z "$STATES" ]; then
+    fail "Home Assistant states" "nothing came back from ha.$EDGE_DOMAIN"
+  else
+    ok "scenario entities in HA"    "$STATES" \
+       '[.[] | select(.entity_id | test("^[a-z_]+[.]thermobench_"))] | length > 0'
+    ok "controller entities in HA"  "$STATES" \
+       '[.[] | select(.entity_id | test("heatpumpsn"))] | length >= 15'
+    ok "a controller probe reads a number" "$STATES" \
+       '[.[] | select(.entity_id | test("heatpumpsn.*_temperature"))
+             | select(.state | test("^[0-9.-]+$"))] | length > 0'
+  fi
+fi
+
 if [ "$FULL" = 1 ]; then
   section "stack down/up (tbctl down / up) — --full only"
   call "stop the services"          POST "$RAPI/rapi/down"

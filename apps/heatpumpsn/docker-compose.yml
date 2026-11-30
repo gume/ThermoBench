@@ -6,7 +6,12 @@
 #   docker logs -f thermobench-heatpumpsn
 services:
   heatpumpsn:
-    build: .
+    # compose resolves build paths from the project directory (the service folder),
+    # not from this file, so the app folder has to be named explicitly; `.` here
+    # would build the simulator's Dockerfile and quietly run a second simulator
+    build:
+      context: ./apps/heatpumpsn
+      dockerfile: Dockerfile
     image: thermobench/heatpumpsn:latest
     container_name: ${TB_STACK_PROJECT:-thermobench}-heatpumpsn
     profiles: ["heatpumpsn"]

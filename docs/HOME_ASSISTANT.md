@@ -40,6 +40,24 @@ The app is started *by the runtime manager*: `bin/tbctl up` (or
 `POST /rapi/ha/start`) brings up the containers, and the runtime refuses to onboard
 until Home Assistant answers.
 
+## What a start wires for you
+
+Starting the app is more than starting containers. Home Assistant accepts MQTT
+discovery messages and silently ignores them until the MQTT integration exists, so a
+stack could run perfectly and show nothing at all. `start` therefore runs the whole
+chain, every step idempotent and reported under `steps`:
+
+| step | what it means |
+|---|---|
+| onboarding | the owner user exists and the runtime holds a long-lived token (re-minted if HA no longer accepts the stored one) |
+| MQTT integration | broker `mosquitto:1883`, discovery on — without this nothing below is visible |
+| bridge | the simulator's components become entities (`POST /rapi/ha/scripts/bridge`) |
+| HeatpumpsN | the controller contract gets entities, plus the blueprint from its git repo |
+`POST /rapi/ha/scripts/wire` runs the same chain again at any time; the individual
+steps stay available as their own scripts. `GET /rapi/ha` reports `token_valid`
+next to `token_set`, because a token Home Assistant rejects looks configured and
+works for nothing.
+
 ## Onboarding and tokens through the API
 
 A fresh Home Assistant is unusable until an owner exists and you have a token. The
@@ -87,13 +105,15 @@ body as parameters. Same through the CLI: `bin/tbctl ha run <name> ['{"json":...
 
 | script | what it does | parameters |
 |---|---|---|
+| `wire` | the whole chain below, idempotent: onboarding, MQTT, bridge, HeatpumpsN | `blueprint` (true), `mqtt` (`{broker, port}`), `username`, `password` |
 | `mqtt` | adds the MQTT integration (discovery is always on in current HA) | `broker` (`mosquitto`), `port` (1883), `username`, `password`, `protocol` (3.1.1), `set_ca_cert` (`off`) |
 | `bridge` | republishes all simulator entities right now | – |
-| `heatpumpsn` | installs the HeatpumpsN blueprint from its git repo and publishes the controller entities | `entities` (true), `base_topic` (`heatpumpsn/controller`), `url` |
+| `heatpumpsn` | installs the HeatpumpsN blueprint from its git repo and publishes the controller entities | `entities` (true), `blueprint` (true), `base_topic` (`heatpumpsn/controller`), `url`, `lenient` |
 | `mcp` | adds Home Assistant's Model Context Protocol server, mints a token for MCP clients and verifies the handshake | `url`, `token_name`, `check` (true) |
 | `onboard` | same as `POST /rapi/ha/onboard` | `username`, `password`, `name`, `language`, `lifespan` |
 
 ```bash
+bin/tbctl ha run wire                       # everything below, if you want it explicit
 bin/tbctl ha run mqtt '{"broker":"mosquitto","port":1883}'
 bin/tbctl ha run bridge
 bin/tbctl ha run heatpumpsn
@@ -355,7 +375,7 @@ tar czf ha-backup.tgz -C volumes homeassistant
 
 # reset (loses users, tokens, dashboards and history — the app re-onboards cleanly)
 docker stop thermobench-ha && rm -rf volumes/homeassistant
-bin/tbctl ha onboard && bin/tbctl ha run mqtt && bin/tbctl ha run bridge
+bin/tbctl ha onboard          # which wires MQTT, the bridge and HeatpumpsN by itself
 
 # logs: container stdout, or the file Home Assistant writes itself
 bin/tbctl logs homeassistant
@@ -370,9 +390,9 @@ exclude noisy entities with `recorder: exclude: entity_globs:`.
 
 | endpoint | body | returns |
 |---|---|---|
-| `GET /rapi/ha` | – | url, port, reachable, onboarded, onboarding steps, username, `token_set`, version, scripts (`?reveal=1` adds the token) |
-| `POST /rapi/ha/start` | – | `docker compose up -d` for the app, then status |
-| `POST /rapi/ha/onboard` | `username`, `password`, `name`, `language`, `lifespan`, `wait` | url, username, token, version, `owner_created` |
+| `GET /rapi/ha` | – | url, port, reachable, onboarded, onboarding steps, username, `token_set`, `token_valid`, version, scripts (`?reveal=1` adds the token) |
+| `POST /rapi/ha/start` | same as `onboard` | `docker compose up -d`, the wiring `steps`, `wired`, then status |
+| `POST /rapi/ha/onboard` | `username`, `password`, `name`, `language`, `lifespan`, `wait`, `wire` (true) | url, username, token, version, `owner_created`, `wiring` |
 | `POST /rapi/ha/token` | `token` | stored token + version |
 | `GET /rapi/ha/scripts` | – | name + description per script |
 | `POST /rapi/ha/scripts/<name>` | script parameters | script result |
@@ -388,6 +408,9 @@ Also in the OpenAPI document: <http://localhost:8090/rapi/docs> (tag *homeassist
 | `cannot deploy the homeassistant app` | the agent could not fetch its source or start compose — `bin/tbctl logs` and `bin/tbctl rapi logs?service=homeassistant` |
 | `creating a long-lived token failed` | HA version without the websocket command, or an exec failure — check `bin/tbctl logs homeassistant` |
 | entities stay `unavailable` | simulator stopped (`{prefix}/{sim}/status` = offline) or the bridge cannot reach the broker: `bin/tbctl logs ha-bridge` |
+| the HeatpumpsN device is missing | the controller app is not running (`bin/tbctl apps`, `bin/tbctl logs heatpumpsn`); the bridge only publishes its entities once `heatpumpsn/controller/status` says `online`. With the real ESP32 on the network set `HPN_ENTITIES=0` on `ha-bridge`, because the firmware publishes its own |
+| nothing at all shows up, HA looks empty | the MQTT integration is missing: Home Assistant silently drops discovery without it. `GET /rapi/ha` shows the scripts, `POST /rapi/ha/scripts/wire` adds it |
+| `token_valid: false` | the stored token was revoked (HA reset or profile change); `POST /rapi/ha/scripts/wire` logs in with the stored credentials and mints a new one |
 | entities of an old scenario linger | the bridge retires them on the next sync (it reads the retained configs back); if not, `docker restart thermobench-ha-bridge` and check `bin/tbctl logs ha-bridge` |
 | `MQTT config flow failed … not a valid option` | HA changed the MQTT flow schema again; the payload is in `runtime/ha.py` (`script_mqtt`) |
 
