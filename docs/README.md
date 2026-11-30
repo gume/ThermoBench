@@ -35,10 +35,10 @@ prints the URLs for your current tunnel ports.
 |---|---|
 | install the runtime on the headless host | [GETTING_STARTED.md §1](GETTING_STARTED.md#1-install-the-runtime-on-the-target-host) |
 | open a tunnel and reach the dashboard | [GETTING_STARTED.md §2](GETTING_STARTED.md#2-connect-open-the-tunnel) |
-| reach everything through one port (and one tunnel forward) | [EDGE.md](EDGE.md) |
+| reach everything a browser needs through one port (8099), with 8091 for the tooling | [EDGE.md](EDGE.md) |
 | use my own domain instead of `*.localhost` | [EDGE.md](EDGE.md#use-your-own-domain) |
 | talk MQTT from a browser (WebSocket) | [EDGE.md](EDGE.md#mqtt-over-websocket) |
-| add another service to the single port | [EDGE.md](EDGE.md#add-a-route) |
+| add another service to the door | [EDGE.md](EDGE.md#add-a-route) |
 | push code to the runtime without git | [GETTING_STARTED.md §3](GETTING_STARTED.md#3-push-your-code-to-the-runtime-no-git-needed) |
 | start / stop / restart the simulation | [SIMULATION.md](SIMULATION.md#start-stop-restart) |
 | run it faster or slower than real time | [SIMULATION.md](SIMULATION.md#speed-and-time) and [SCENARIO.md](SCENARIO.md#time-and-speed) |

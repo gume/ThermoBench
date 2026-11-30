@@ -78,44 +78,57 @@ point it at `http://localhost:8092` for that one.
 
 ## 2. Connect: open the tunnel
 
-One forward is enough, because the `edge` app puts every service behind a single
-port and picks them by Host name:
+Two published ports matter, and they have different jobs:
+
+| port | who uses it | what it is |
+|---|---|---|
+| **8091** (`TB_RUNTIME_PORT`) | `bin/tbctl`, `curl` | the runtime API (`/rapi/*`): deploy, logs, tests, code push. The only way in before anything is deployed |
+| **8099** (`TB_EDGE_PORT`) | your browser | the `edge` app: one port in front of dashboard, runtime API, Home Assistant and MQTT-over-WebSocket, picked by Host name |
+
+The agent listens on **8090** and Caddy on **80** *inside* their containers; those
+are never forwarded. So forward two ports, not one per service:
 
 ```bash
-ssh -N -L 8099:localhost:8099 user@<target-ip>
+ssh -N -L 8091:localhost:8091 -L 8099:localhost:8099 user@<target-ip>
 ```
+
+If you only want to *look* at the stack, 8099 alone is enough — but only after the
+apps are deployed (§5): before that nothing answers there, and `bin/tbctl deploy`
+itself needs 8091. That is why the management port stays in the picture even
+though the browser never needs it.
+
+Through the door:
 
 ```
 http://sim.localhost:8099/            dashboard
-http://api.localhost:8099/rapi/docs   runtime API (Swagger)
+http://api.localhost:8099/rapi/docs   runtime API (Swagger) — the same API as 8091
 http://ha.localhost:8099/             Home Assistant
 ws://mqtt.localhost:8099/mqtt         MQTT over WebSocket
 ```
 
 `*.localhost` resolves to `127.0.0.1` in Chrome, Edge and Firefox; other browsers
-need the four names in their hosts file (see [EDGE.md](EDGE.md)). Nothing answers
-on 8099 until the apps are deployed (§5), and the edge routes only to apps that
-are actually deployed — a `502` means "that app is not up".
+need the four names in their hosts file (see [EDGE.md](EDGE.md)). The edge routes
+only to apps that are deployed — a `502` means "that app is not up".
 
-During development you may prefer the plain ports, which exist per app:
+The per-app ports (`8081` simulator, `8124` Home Assistant) are still published and
+are what the `curl` examples of these guides use:
 
 ```bash
-ssh -N -L 8081:localhost:8081 -L 8091:localhost:8091 user@<target-ip>
+ssh -N -L 8081:localhost:8081 -L 8124:localhost:8124 user@<target-ip>
 ```
 
-Which one to use depends on the client, and this holds for every page of these
-guides:
+Which one to use depends on the client, and this holds for every page here:
 
 | from | use | why |
 |---|---|---|
 | a browser | `http://sim.localhost:8099` (and the other names) | browsers resolve `*.localhost` to `127.0.0.1` on their own |
-| `curl`, scripts, `bin/tbctl` | `http://localhost:8081`, `:8091` | `curl`/`getent` on Linux and WSL do **not** resolve `*.localhost` |
+| `curl`, scripts, `bin/tbctl` | `http://localhost:8091` (API) or `:8081` (simulator) | `curl`/`getent` on Linux and WSL do **not** resolve `*.localhost` |
 
-So the `curl` examples below use the plain ports, and everything you click on uses
-the names. With only the door forwarded, `curl` still works — pass the Host header:
+With only the door forwarded, `curl` still works — pass the Host header:
 
 ```bash
 curl -s -H 'Host: sim.localhost' http://localhost:8099/api/status
+curl -s -H 'Host: api.localhost' http://localhost:8099/rapi/health
 ```
 
 Port 8081 answers once the simulator app is deployed (§5); the runtime API on 8091
@@ -215,10 +228,11 @@ bin/tbctl apps                        # what exists, what is deployed, what runs
 bin/tbctl logs simulator 50           # container logs
 ```
 
-`edge` comes first: it is the single door, so from then on one forwarded port reaches
-the dashboard (`http://sim.localhost:8099/`), the runtime API
-(`http://api.localhost:8099/rapi/docs`) and anything else you add later. `bin/tbctl
-routes` shows the names and asks the door for each of them.
+`edge` comes first: from then on one forwarded port (8099) reaches everything you
+click on — the dashboard (`http://sim.localhost:8099/`), the runtime API
+(`http://api.localhost:8099/rapi/docs`) and whatever you add later. `bin/tbctl`
+keeps using 8091; `bin/tbctl routes` shows the names and asks the door for each of
+them.
 
 Deploying fetches the app's source from GitHub into the service folder, builds its
 image and starts it. Same thing with `curl`:

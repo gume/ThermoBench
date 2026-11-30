@@ -273,14 +273,16 @@ Documentation endpoints (open in a browser through your tunnel):
   scenario schema $SIM/api/scenario/schema
   component types $SIM/api/component-types
   guides          $SIM/api/guides      (index, the how-to pages)
-  runtime agent   $RAPI/rapi/docs
+  runtime API     $RAPI/rapi/docs    (Swagger UI, port $TB_RUNTIME_PORT)
                   $RAPI/rapi/openapi.json
-  dashboard       $SIM/
-  single door     $EDGE/            api.$TB_EDGE_DOMAIN / sim.$TB_EDGE_DOMAIN /
-                  $EDGE/rapi/edge  ha.$TB_EDGE_DOMAIN / mqtt.$TB_EDGE_DOMAIN (ws)
+                  $RAPI/rapi/health  (this is the port bin/tbctl and curl use)
+  dashboard       $SIM/              (port $TB_PORT)
+  single door     $EDGE/            (port $TB_EDGE_PORT - the one a browser uses)
+                  api.$TB_EDGE_DOMAIN / sim.$TB_EDGE_DOMAIN / ha.$TB_EDGE_DOMAIN
+                  mqtt.$TB_EDGE_DOMAIN (ws)   self-check: $EDGE/rapi/edge
   edge routes     bin/tbctl routes   (or $RAPI/rapi/edge)
 Markdown docs in the repo: docs/README.md (index), docs/GETTING_STARTED.md,
-docs/EDGE.md (one port, host names), docs/SIMULATION.md, docs/SCENARIO.md,
+docs/EDGE.md (the door, host names), docs/SIMULATION.md, docs/SCENARIO.md,
 docs/APPS.md, docs/HOME_ASSISTANT.md, docs/API.md
 EOF
 }

@@ -176,9 +176,9 @@ those repositories and from the running containers, not from your dev folder.
 
 | what | default | note |
 |---|---|---|
-| **the edge (one port for everything)** | **8099** | `TB_EDGE_PORT`, container 80 — the only port you need externally ([EDGE.md](EDGE.md)) |
+| the edge (one door for every service) | 8099 | `TB_EDGE_PORT`, container 80 — the only port a **browser** needs ([EDGE.md](EDGE.md)) |
 | simulator dashboard/API | 8081 | `TB_PORT`, container 8080 |
-| runtime agent | 8091 | `TB_RUNTIME_PORT`, container 8090 |
+| runtime agent | 8091 | `TB_RUNTIME_PORT`, container 8090 — the management port `bin/tbctl` and `curl` use; also reachable as `api.<domain>` on the edge |
 | MQTT broker | 1884 | `TB_MQTT_PORT`, container 1883 (1883 is often taken on the host); the edge reaches the broker's WebSocket listener on 9001 |
 | Home Assistant | 8124 | `TB_HA_PORT`, container 8123 |
 | app containers | `<TB_STACK_PROJECT>-<service>` | e.g. `thermobench-simulator`; the compose project is `TB_STACK_PROJECT` |

@@ -50,11 +50,23 @@ reports the status code you would see in the browser.
 
 ## Reach it from your machine
 
-One forward is enough:
+Forward the edge port — that is the one a browser needs:
 
 ```bash
 ssh -N -L 8099:localhost:8099 gume@<host>
 ```
+
+The edge is not the only published port, though. `bin/tbctl` and `curl` talk to the
+runtime API on **8091** (`TB_RUNTIME_PORT`), which exists before any app does and
+therefore cannot be replaced by the door. If you want both your browser and the
+tooling, forward both:
+
+```bash
+ssh -N -L 8099:localhost:8099 -L 8091:localhost:8091 gume@<host>
+```
+
+The agent's own listener is 8090 and Caddy's is 80 — both **inside** their
+containers, never published, never forwarded.
 
 Then open, in the browser on your side:
 

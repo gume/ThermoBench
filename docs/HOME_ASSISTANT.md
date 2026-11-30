@@ -33,12 +33,13 @@ Home Assistant is then reachable in two ways:
 
 | from | URL |
 |---|---|
-| a browser, through the edge (one forward: `-L 8099:localhost:8099`) | `http://ha.localhost:8099/` |
+| a browser, through the edge (forward 8099) | `http://ha.localhost:8099/` |
 | the plain published port | `http://localhost:8124/` (forward `-L 8124:localhost:8124`) |
 
-The edge is the `edge` app ([EDGE.md](EDGE.md)): it is what lets one tunnel forward
+The edge is the `edge` app ([EDGE.md](EDGE.md)): it is what lets one browser forward
 reach Home Assistant, the dashboard and the runtime API. Everything below that talks
-to the API (`/rapi/ha/*`) goes through `bin/tbctl` or `localhost:8091` as usual.
+to the API (`/rapi/ha/*`) goes through `bin/tbctl` or `localhost:8091` as usual — the
+edge does not replace the management port.
 
 The app is started *by the runtime manager*: `bin/tbctl up` (or
 `POST /rapi/ha/start`) brings up the containers, and the runtime refuses to onboard

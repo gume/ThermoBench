@@ -118,16 +118,19 @@ curl -sL https://raw.githubusercontent.com/gume/ThermoBench/main/install.sh | sh
 #    -> if a default port is taken there, set TB_PORT/TB_RUNTIME_PORT in
 #       /opt/thermobench/config/tb.env and run: bin/tbctl restart
 
-# 2. open one tunnel forward: the edge app puts every service behind a single port
-#    and picks them by Host name (the API is unauthenticated, so keep the tunnel on
-#    localhost and never publish that port):
-ssh -N -L 8099:localhost:8099 user@<remote-ip>
-#    -> http://sim.localhost:8099/          dashboard
+# 2. open the tunnel. Two ports, two jobs: 8091 is the runtime API that bin/tbctl and
+#    curl use (it exists before any app and cannot be replaced by the door), 8099 is
+#    the edge, the one port a browser needs (it picks the service by Host name). The
+#    API is unauthenticated, so keep the tunnel on localhost and never publish it:
+ssh -N -L 8091:localhost:8091 -L 8099:localhost:8099 user@<remote-ip>
+#    browser, through the door:
+#       http://sim.localhost:8099/          dashboard
 #       http://api.localhost:8099/rapi/docs runtime API
 #       http://ha.localhost:8099/           Home Assistant
 #       ws://mqtt.localhost:8099/mqtt       MQTT over WebSocket
-#    Forward 8081/8091 as well if you want bin/tbctl to use the plain ports:
-#    ssh -N -L 8081:localhost:8081 -L 8091:localhost:8091 -L 8099:localhost:8099 ...
+#    (8090 is the agent inside its container and 80 is Caddy's: never forwarded.
+#     The plain per-app ports 8081/8124 still exist if you prefer them:
+#     ssh -N -L 8081:localhost:8081 -L 8124:localhost:8124 ...)
 
 # 3. on the dev machine, point tbctl at that tunnel — this is the only channel
 #    it ever uses (no ssh, no rsync):
@@ -372,7 +375,8 @@ then restart (`POST /rapi/restart` or `bin/tbctl restart`).
   instead — the simulator will use the host's broker.
 - **edge** — the single door ([docs/EDGE.md](docs/EDGE.md)): Caddy on one published port
   (`TB_EDGE_PORT`, default 8099) that picks the service by Host name — `api.`, `sim.`,
-  `ha.` and `mqtt.` (WebSocket) — so one tunnel forward reaches everything. Deployed by
+  `ha.` and `mqtt.` (WebSocket) — so one forwarded port serves every browser tab. The
+  management port 8091 stays separate: that is what `bin/tbctl` uses. Deployed by
   default; inside the stack containers keep using service names.
 - **control** — demo control logic: a thermostat that reads the room sensor and drives
   the boiler setpoint over the REST API.
