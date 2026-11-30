@@ -1,0 +1,6 @@
+Flask>=3.0
+PyYAML>=6.0
+# optional: MQTT bridge (--mqtt-host)
+paho-mqtt>=1.6
+# dev: tests
+pytest>=8.0

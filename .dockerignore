@@ -1,0 +1,16 @@
+.git
+.venv
+.run
+__pycache__
+*.pyc
+.pytest_cache
+tests
+config
+bin
+modules
+modules.d
+volumes
+install.sh
+Dockerfile
+.dockerignore
+*.md

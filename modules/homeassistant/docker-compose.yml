@@ -1,0 +1,15 @@
+# Module: Home Assistant. Enable with TB_MODULES="homeassistant".
+# First start creates ./volumes/homeassistant/ (HA config) inside the service
+# folder; complete onboarding at http://<host>:${TB_HA_PORT:-8123}/
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:stable
+    container_name: thermobench-ha
+    profiles: ["homeassistant"]
+    restart: unless-stopped
+    ports:
+      - "${TB_HA_PORT:-8123}:8123"
+    volumes:
+      - ./volumes/homeassistant:/config
+    environment:
+      TZ: ${TZ:-UTC}

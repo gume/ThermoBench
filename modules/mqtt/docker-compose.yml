@@ -1,0 +1,17 @@
+# Module: MQTT broker (eclipse-mosquitto). Enable with TB_MODULES="mqtt".
+# The simulator service is extended here so it publishes/subscribes via the
+# in-stack broker (service name "mosquitto" on the compose network).
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: thermobench-mqtt
+    profiles: ["mqtt"]
+    restart: unless-stopped
+    ports:
+      - "${TB_MQTT_PORT:-1883}:1883"
+    volumes:
+      - ./modules/mqtt/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
+  simulator:
+    environment:
+      TB_MQTT_HOST: mosquitto

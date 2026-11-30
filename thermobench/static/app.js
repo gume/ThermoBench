@@ -1,0 +1,248 @@
+/* ThermoBench dashboard: polls /api/state + /api/history, renders component cards,
+   control widgets, param editors, and a temperature chart. */
+"use strict";
+
+const POLL_MS = 1000;
+let specs = {};          // component descriptions from /api/components
+let lastState = null;
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const j = await r.json().catch(() => ({ ok: false, error: "HTTP " + r.status }));
+  if (!j.ok) throw new Error(j.error || ("HTTP " + r.status));
+  return j;
+}
+
+function showError(msg) {
+  const el = document.getElementById("error");
+  if (!msg) { el.classList.add("hidden"); return; }
+  el.textContent = msg;
+  el.classList.remove("hidden");
+}
+
+function fmt(v) {
+  if (typeof v === "boolean") return v ? "true" : "false";
+  if (typeof v === "number") return Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2);
+  return String(v);
+}
+
+function fmtTime(s) {
+  s = Math.floor(s);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+  return [h, m, ss].map(x => String(x).padStart(2, "0")).join(":");
+}
+
+async function post(path, body) {
+  try {
+    await api(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+    showError(null);
+    await refresh();
+  } catch (e) { showError(e.message); }
+}
+
+async function refresh() {
+  try {
+    const st = await api("/api/state");
+    lastState = st;
+    render(st);
+    drawChart(await api("/api/history"));
+    showError(null);
+  } catch (e) { showError(e.message); }
+}
+
+function render(st) {
+  document.getElementById("sim-name").textContent = st.status.name;
+  const badge = document.getElementById("badge");
+  badge.textContent = st.status.running ? "RUNNING" : "STOPPED";
+  badge.className = "badge " + (st.status.running ? "run" : "stop");
+  document.getElementById("sim-time").textContent = fmtTime(st.status.sim_time);
+  document.getElementById("dt").textContent = st.status.dt;
+
+  const host = document.getElementById("components");
+  host.innerHTML = "";
+  for (const [cid, comp] of Object.entries(st.components)) {
+    host.appendChild(renderComponent(cid, comp));
+  }
+
+  const conns = document.getElementById("connections");
+  conns.innerHTML = st.connections
+    .map(c => `<li>${c.from} &rarr; ${c.to}</li>`).join("");
+}
+
+function renderComponent(cid, comp) {
+  const desc = specs[cid] || {};
+  const card = document.createElement("div");
+  card.className = "card comp";
+  card.innerHTML = `<h3>${cid}<span class="type">${comp.type}</span></h3>`;
+
+  const sTable = document.createElement("table");
+  sTable.className = "sensors";
+  for (const [name, val] of Object.entries(comp.sensors)) {
+    const spec = (desc.sensors || {})[name] || {};
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${name}</td><td class="val">${fmt(val)}</td><td class="unit">${spec.unit || ""}</td>`;
+    sTable.appendChild(tr);
+  }
+  card.appendChild(sTable);
+
+  const ctrlBox = document.createElement("div");
+  ctrlBox.className = "controls";
+  for (const [name, val] of Object.entries(comp.controls)) {
+    const spec = (desc.controls || {})[name] || {};
+    ctrlBox.appendChild(renderControl(cid, name, val, spec));
+  }
+  card.appendChild(ctrlBox);
+
+  const det = document.createElement("details");
+  det.className = "params";
+  det.innerHTML = "<summary>params (internal)</summary>";
+  const pBox = document.createElement("div");
+  pBox.className = "params-list";
+  for (const [name, val] of Object.entries(comp.params)) {
+    const spec = (desc.params || {})[name] || {};
+    pBox.appendChild(renderParam(cid, name, val, spec));
+  }
+  det.appendChild(pBox);
+  card.appendChild(det);
+  return card;
+}
+
+function renderControl(cid, name, val, spec) {
+  const row = document.createElement("div");
+  row.className = "ctrl-row";
+  const label = document.createElement("label");
+  label.textContent = name;
+  label.title = spec.description || name;
+  row.appendChild(label);
+
+  if (spec.kind === "bool" && spec.momentary) {
+    // pulsed control: hold the button to pulse, quick click = 1s pulse
+    const btn = document.createElement("button");
+    btn.textContent = "pulse";
+    const send = (v, dur) => post(`/api/components/${cid}/controls/${name}`,
+      dur ? { value: v, duration: dur } : { value: v });
+    btn.addEventListener("pointerdown", e => { e.preventDefault(); send(true); });
+    btn.addEventListener("pointerup", () => send(false));
+    btn.addEventListener("pointerleave", () => send(false));
+    btn.addEventListener("click", () => send(true, 1.0));
+    row.appendChild(btn);
+    const state = document.createElement("span");
+    state.className = "unit";
+    state.textContent = val ? "active" : "";
+    row.appendChild(state);
+  } else if (spec.kind === "bool") {
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = !!val;
+    cb.addEventListener("change", () =>
+      post(`/api/components/${cid}/controls/${name}`, { value: cb.checked }));
+    row.appendChild(cb);
+  } else {
+    const inp = document.createElement("input");
+    inp.type = spec.kind === "number" ? "number" : "text";
+    if (spec.kind === "number") { inp.step = "any"; if (spec.min !== null && spec.min !== undefined) inp.min = spec.min; if (spec.max !== null && spec.max !== undefined) inp.max = spec.max; }
+    inp.value = val;
+    inp.addEventListener("change", () =>
+      post(`/api/components/${cid}/controls/${name}`, { value: inp.value }));
+    row.appendChild(inp);
+    const u = document.createElement("span");
+    u.className = "unit";
+    u.textContent = spec.unit || "";
+    row.appendChild(u);
+  }
+  return row;
+}
+
+function renderParam(cid, name, val, spec) {
+  const row = document.createElement("div");
+  row.className = "ctrl-row";
+  const label = document.createElement("label");
+  label.textContent = name;
+  label.title = spec.description || name;
+  row.appendChild(label);
+  const inp = document.createElement("input");
+  inp.type = spec.kind === "number" ? "number" : "text";
+  if (spec.kind === "number") inp.step = "any";
+  inp.value = val;
+  inp.addEventListener("change", () =>
+    post(`/api/components/${cid}/params/${name}`, { value: inp.value }));
+  row.appendChild(inp);
+  const u = document.createElement("span");
+  u.className = "unit";
+  u.textContent = spec.unit || "";
+  row.appendChild(u);
+  return row;
+}
+
+// ---- chart -----------------------------------------------------------------
+const PALETTE = ["#4da3ff", "#4caf7d", "#ffb84d", "#e06060", "#b48cff", "#4dd0e1",
+                 "#f06292", "#aed581", "#ff8a65", "#90a4ae"];
+
+function drawChart(hist) {
+  const canvas = document.getElementById("chart");
+  const ctx = canvas.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== w * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const t = hist.t || [];
+  const series = hist.series || {};
+  const keys = Object.keys(series).filter(k =>
+    /(temperature|supply_temp|slab_temp)$/.test(k) &&
+    series[k].every(v => typeof v === "number"));
+  if (!t.length || !keys.length) return;
+
+  let tmin = t[0], tmax = t[t.length - 1];
+  let vmin = Infinity, vmax = -Infinity;
+  for (const k of keys) for (const v of series[k]) { if (v < vmin) vmin = v; if (v > vmax) vmax = v; }
+  if (tmax === tmin) tmax = tmin + 1;
+  if (vmax - vmin < 1) { vmin -= 1; vmax += 1; }
+  const pad = { l: 44, r: 8, t: 8, b: 20 };
+  const X = i => pad.l + (t[i] - tmin) / (tmax - tmin) * (w - pad.l - pad.r);
+  const Y = v => pad.t + (1 - (v - vmin) / (vmax - vmin)) * (h - pad.t - pad.b);
+
+  ctx.strokeStyle = "#2c3540";
+  ctx.fillStyle = "#8494a3";
+  ctx.font = "10px ui-monospace, monospace";
+  ctx.lineWidth = 1;
+  for (let g = 0; g <= 4; g++) {
+    const v = vmin + (vmax - vmin) * g / 4;
+    const y = Y(v);
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+    ctx.fillText(v.toFixed(0) + "°", 4, y + 3);
+  }
+  ctx.fillText(fmtTime(tmin), pad.l, h - 6);
+  ctx.fillText(fmtTime(tmax), w - pad.r - 40, h - 6);
+
+  const legend = document.getElementById("legend");
+  legend.innerHTML = "";
+  keys.forEach((k, i) => {
+    const color = PALETTE[i % PALETTE.length];
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    series[k].forEach((v, j) => { const x = X(j), y = Y(v); j ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.stroke();
+    const item = document.createElement("span");
+    item.innerHTML = `<span class="swatch" style="background:${color}"></span>${k}`;
+    legend.appendChild(item);
+  });
+}
+
+// ---- wire up buttons ---------------------------------------------------------
+window.addEventListener("DOMContentLoaded", () => {
+  document.getElementById("btn-start").addEventListener("click", () => post("/api/sim/start"));
+  document.getElementById("btn-stop").addEventListener("click", () => post("/api/sim/stop"));
+  document.getElementById("btn-restart").addEventListener("click", () => post("/api/sim/restart", { run: true }));
+  document.getElementById("btn-step10").addEventListener("click", () => post("/api/sim/step", { steps: 10 }));
+  document.getElementById("btn-step100").addEventListener("click", () => post("/api/sim/step", { steps: 100 }));
+  api("/api/components").then(j => { specs = j.components; }).catch(() => {});
+  refresh();
+  setInterval(refresh, POLL_MS);
+});

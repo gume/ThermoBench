@@ -1,0 +1,266 @@
+#!/usr/bin/env bash
+# tbctl — ThermoBench L0 runtime manager.
+#
+# Everything happens inside the service folder (this repo). Nothing is
+# installed on any host: docker mode builds and runs containers; venv mode
+# uses a python virtualenv inside the folder.
+#
+# Local mode:  TB_HOST empty — manage the simulator on this machine.
+# Remote mode: TB_HOST=user@ip in config/tb.env — lifecycle commands are
+#              forwarded over ssh to $TB_REMOTE_HOME on the target.
+#
+# Commands:
+#   install          build images (docker) or create .venv + pip install (venv)
+#   up|start         start the stack (simulator + enabled modules)
+#   down|stop        stop the stack
+#   restart          stop + start (picks up rebuilt images / synced code)
+#   status           stack status + simulator /api/status
+#   logs [svc] [-f]  logs of the stack (or one service)
+#   ps               docker compose ps (docker mode)
+#   test             run the pytest suite (uses .venv when present)
+#   refresh          git pull from GitHub + install + restart
+#   sync             rsync this folder to the remote service folder (needs TB_HOST)
+#   deploy           sync + restart on the remote
+#   install-remote   run install.sh on the remote host over ssh (needs TB_HOST)
+#   tunnel           ssh -L $TB_PORT:localhost:$TB_PORT (needs TB_HOST)
+#   ssh [cmd]        open a shell (or run cmd) in the remote service folder
+#   api <path>       curl the simulator REST API (via tunnel or remote curl)
+set -euo pipefail
+
+TB_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# config/tb.env uses ":=" defaults, so real environment variables win over it
+if [ -f "$TB_HOME/config/tb.env" ]; then . "$TB_HOME/config/tb.env"; fi
+: "${TB_REPO:=https://github.com/gume/ThermoBench.git}"
+: "${TB_INSTALL_URL:=https://raw.githubusercontent.com/gume/ThermoBench/main/install.sh}"
+: "${TB_HOST:=}"                 # e.g. gume@192.168.1.50 (empty = local)
+: "${TB_REMOTE_HOME:=~/thermobench}"
+: "${TB_SSH_PORT:=22}"
+: "${TB_SSH_KEY:=}"
+: "${TB_PORT:=8080}"
+: "${TB_SCENARIO:=scenarios/demo_house.yaml}"
+: "${TB_MODULES:=}"
+: "${TB_EXTRA_REPOS:=}"
+: "${TB_MODE:=auto}"
+
+log() { printf '[tbctl] %s\n' "$*"; }
+die() { printf '[tbctl] ERROR: %s\n' "$*" >&2; exit 1; }
+
+detect_mode() {
+  case "$TB_MODE" in
+    docker|venv) echo "$TB_MODE"; return ;;
+    auto)
+      if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then echo docker
+      elif command -v python3 >/dev/null 2>&1; then echo venv
+      else die "neither docker nor python3 is available on this machine"; fi ;;
+    *) die "unknown TB_MODE '$TB_MODE' (auto|docker|venv)" ;;
+  esac
+}
+MODE="$(detect_mode)"
+
+SSH_ARGS=(-p "$TB_SSH_PORT")
+[ -n "$TB_SSH_KEY" ] && SSH_ARGS+=(-i "$TB_SSH_KEY")
+
+remote()     { ssh "${SSH_ARGS[@]}" "$TB_HOST" "$@"; }
+remote_sh()  { remote "cd '$TB_REMOTE_HOME' && $1"; }
+need_remote() { [ -n "$TB_HOST" ] || die "this command needs TB_HOST set in $TB_HOME/config/tb.env"; }
+
+# ---- docker compose helpers ---------------------------------------------------
+COMPOSE_ARGS=()
+PROFILE_ARGS=()
+build_compose_args() {
+  COMPOSE_ARGS=(-f "$TB_HOME/docker-compose.yml")
+  PROFILE_ARGS=()
+  local m f
+  for m in $TB_MODULES; do
+    PROFILE_ARGS+=(--profile "$m")
+    for f in "$TB_HOME/modules/$m/docker-compose.yml" "$TB_HOME/modules.d/$m/docker-compose.yml"; do
+      [ -f "$f" ] && COMPOSE_ARGS+=(-f "$f")
+    done
+  done
+}
+dc() { (cd "$TB_HOME" && docker compose "${COMPOSE_ARGS[@]}" "${PROFILE_ARGS[@]}" "$@"); }
+
+clone_extra_repos() {
+  local url name dir
+  for url in $TB_EXTRA_REPOS; do
+    name="$(basename "$url" .git)"
+    dir="$TB_HOME/modules.d/$name"
+    mkdir -p "$TB_HOME/modules.d"
+    if [ -d "$dir/.git" ]; then
+      log "refreshing extra repo $name"
+      git -C "$dir" pull --ff-only
+    else
+      log "cloning extra repo $url -> modules.d/$name"
+      git clone --depth 1 "$url" "$dir"
+    fi
+  done
+}
+
+# ---- local lifecycle commands ---------------------------------------------------
+cmd_install() {
+  clone_extra_repos
+  case "$MODE" in
+    docker)
+      build_compose_args
+      log "mode=docker: building images (modules: ${TB_MODULES:-none})"
+      dc build
+      ;;
+    venv)
+      log "mode=venv: creating virtualenv in $TB_HOME/.venv (nothing installed on the host)"
+      [ -d "$TB_HOME/.venv" ] || python3 -m venv "$TB_HOME/.venv"
+      "$TB_HOME/.venv/bin/pip" install --quiet --upgrade pip
+      "$TB_HOME/.venv/bin/pip" install --quiet -r "$TB_HOME/requirements.txt"
+      log "venv ready"
+      ;;
+  esac
+}
+
+cmd_up() {
+  case "$MODE" in
+    docker)
+      build_compose_args
+      log "mode=docker: starting stack on port $TB_PORT (modules: ${TB_MODULES:-none})"
+      dc up -d
+      dc ps
+      ;;
+    venv)
+      [ -d "$TB_HOME/.venv" ] || cmd_install
+      [ -z "$TB_MODULES" ] || log "WARN: modules need docker; starting simulator only (venv mode)"
+      mkdir -p "$TB_HOME/.run"
+      (cd "$TB_HOME" && nohup "$TB_HOME/.venv/bin/python" -m thermobench.server \
+        --scenario "$TB_SCENARIO" --host 0.0.0.0 --port "$TB_PORT" \
+        > "$TB_HOME/.run/simulator.log" 2>&1 & echo $! > "$TB_HOME/.run/simulator.pid")
+      sleep 1
+      log "simulator pid $(cat "$TB_HOME/.run/simulator.pid") listening on port $TB_PORT"
+      tail -n 5 "$TB_HOME/.run/simulator.log" || true
+      ;;
+  esac
+}
+
+cmd_down() {
+  case "$MODE" in
+    docker) build_compose_args; dc down ;;
+    venv)
+      if [ -f "$TB_HOME/.run/simulator.pid" ]; then
+        kill "$(cat "$TB_HOME/.run/simulator.pid")" 2>/dev/null || true
+        rm -f "$TB_HOME/.run/simulator.pid"
+        log "simulator stopped"
+      fi
+      ;;
+  esac
+}
+
+cmd_restart() {
+  case "$MODE" in
+    docker) build_compose_args; dc up -d --force-recreate; dc ps ;;
+    venv) cmd_down; cmd_up ;;
+  esac
+}
+
+cmd_status() {
+  case "$MODE" in
+    docker) build_compose_args; dc ps ;;
+    venv)
+      if [ -f "$TB_HOME/.run/simulator.pid" ] && kill -0 "$(cat "$TB_HOME/.run/simulator.pid")" 2>/dev/null; then
+        log "simulator running, pid $(cat "$TB_HOME/.run/simulator.pid")"
+      else
+        log "simulator not running"
+      fi
+      ;;
+  esac
+  cmd_api /api/status || true
+}
+
+cmd_logs() {
+  case "$MODE" in
+    docker) build_compose_args; dc logs --tail 200 "$@" ;;
+    venv)
+      if [ "${1:-}" = "-f" ]; then tail -f "$TB_HOME/.run/simulator.log"
+      else tail -n 200 "$TB_HOME/.run/simulator.log"; fi
+      ;;
+  esac
+}
+
+cmd_ps() { build_compose_args; dc ps; }
+
+cmd_test() {
+  local py=python3
+  [ -x "$TB_HOME/.venv/bin/python" ] && py="$TB_HOME/.venv/bin/python"
+  (cd "$TB_HOME" && "$py" -m pytest tests/ -q "$@")
+}
+
+cmd_refresh() {
+  log "git pull in $TB_HOME"
+  git -C "$TB_HOME" pull --ff-only
+  cmd_install
+  cmd_restart
+}
+
+# ---- cross-machine commands -----------------------------------------------------
+cmd_sync() {
+  need_remote
+  log "syncing $TB_HOME/ -> $TB_HOST:$TB_REMOTE_HOME/"
+  local excl=(--exclude .git --exclude .venv --exclude .run --exclude __pycache__
+              --exclude '*.pyc' --exclude .pytest_cache --exclude config/tb.env --exclude modules.d)
+  if command -v rsync >/dev/null 2>&1; then
+    rsync -a "${excl[@]}" -e "ssh ${SSH_ARGS[*]}" "$TB_HOME/" "$TB_HOST:$TB_REMOTE_HOME/"
+  else
+    tar cz -C "$TB_HOME" "${excl[@]}" . | remote "mkdir -p '$TB_REMOTE_HOME' && tar xz -C '$TB_REMOTE_HOME'"
+  fi
+  log "sync done"
+}
+
+cmd_deploy() { cmd_sync; remote_sh "bin/tbctl restart"; }
+
+cmd_install_remote() {
+  need_remote
+  log "running install.sh on $TB_HOST (service folder $TB_REMOTE_HOME)"
+  remote "curl -sL '$TB_INSTALL_URL' | TB_HOME='$TB_REMOTE_HOME' sh"
+}
+
+cmd_tunnel() {
+  need_remote
+  log "tunnel localhost:$TB_PORT -> $TB_HOST:$TB_PORT (Ctrl-C to close)"
+  exec ssh "${SSH_ARGS[@]}" -N -L "$TB_PORT:localhost:$TB_PORT" "$TB_HOST"
+}
+
+cmd_ssh() {
+  need_remote
+  if [ $# -gt 0 ]; then remote_sh "$*"
+  else exec ssh -t "${SSH_ARGS[@]}" "$TB_HOST" "cd '$TB_REMOTE_HOME' && exec bash -l"; fi
+}
+
+cmd_api() {
+  local path="${1:-/api/status}"
+  if [ -n "$TB_HOST" ] && ! curl -s -m 2 "http://localhost:$TB_PORT$path" >/dev/null 2>&1; then
+    remote "curl -s \"http://localhost:$TB_PORT$path\""   # no tunnel: curl on the remote
+  else
+    curl -s "http://localhost:$TB_PORT$path"
+  fi
+}
+
+cmd_help() {
+  sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  echo "config: $TB_HOME/config/tb.env   mode: $MODE   target: ${TB_HOST:-<local>}"
+}
+
+# ---- dispatch -------------------------------------------------------------------
+cmd="${1:-help}"; shift || true
+case "$cmd" in
+  install|up|start|down|stop|restart|status|logs|ps|test|refresh)
+    if [ -n "$TB_HOST" ]; then
+      log "forwarding '$cmd' to $TB_HOST:$TB_REMOTE_HOME"
+      remote_sh "bin/tbctl $cmd $*"
+    else
+      "cmd_$cmd" "$@"
+    fi ;;
+  sync) cmd_sync ;;
+  deploy) cmd_deploy ;;
+  install-remote) cmd_install_remote ;;
+  tunnel) cmd_tunnel ;;
+  ssh) cmd_ssh "$@" ;;
+  api) cmd_api "$@" ;;
+  help|--help|-h) cmd_help ;;
+  *) die "unknown command '$cmd' (try: bin/tbctl help)" ;;
+esac

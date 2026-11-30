@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ThermoBench Simulator</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>ThermoBench <span id="sim-name" class="muted"></span></h1>
+  <div id="status-bar">
+    <span id="badge" class="badge">...</span>
+    <span>sim time <b id="sim-time">0</b></span>
+    <span>dt <b id="dt">-</b> s</span>
+    <span class="spacer"></span>
+    <button id="btn-start" title="start live mode">Start</button>
+    <button id="btn-stop" title="stop live mode">Stop</button>
+    <button id="btn-restart" title="reload scenario and reset state">Restart</button>
+    <button id="btn-step10" title="advance 10 steps">Step x10</button>
+    <button id="btn-step100" title="advance 100 steps">Step x100</button>
+  </div>
+  <div id="error" class="error hidden"></div>
+</header>
+<main>
+  <section class="card">
+    <h2>Temperatures</h2>
+    <canvas id="chart" width="960" height="260"></canvas>
+    <div id="legend" class="legend"></div>
+  </section>
+  <section id="components"></section>
+  <section class="card">
+    <h2>Connections</h2>
+    <ul id="connections" class="connections"></ul>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

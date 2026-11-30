@@ -1,0 +1,18 @@
+# Module: example control logic. Enable with TB_MODULES="control".
+# A demo thermostat that drives the boiler setpoint via the simulator REST API.
+services:
+  control:
+    build: ./modules/control
+    image: thermobench/control:latest
+    container_name: thermobench-control
+    profiles: ["control"]
+    restart: unless-stopped
+    environment:
+      SIM_URL: http://simulator:8080
+      TB_CONTROL_ROOM: ${TB_CONTROL_ROOM:-living}
+      TB_CONTROL_BOILER: ${TB_CONTROL_BOILER:-boiler1}
+      TB_CONTROL_SETPOINT: ${TB_CONTROL_SETPOINT:-21.0}
+      TB_CONTROL_HYST: ${TB_CONTROL_HYST:-0.5}
+      TB_CONTROL_INTERVAL: ${TB_CONTROL_INTERVAL:-5}
+      TB_CONTROL_BOILER_SETPOINT_ON: ${TB_CONTROL_BOILER_SETPOINT_ON:-70.0}
+      TB_CONTROL_BOILER_SETPOINT_OFF: ${TB_CONTROL_BOILER_SETPOINT_OFF:-45.0}

@@ -1,0 +1,32 @@
+# ThermoBench L0 stack. Everything the stack touches lives inside this folder.
+#
+#   docker compose up -d                          # simulator only
+#   docker compose --profile mqtt up -d           # + MQTT broker
+#   TB_MODULES="mqtt control" bin/tbctl up        # via the manager (recommended)
+#
+# Env (config/tb.env or environment):
+#   TB_PORT      host port for the web UI/API (default 8080)
+#   TB_SCENARIO  scenario file inside the container (default scenarios/demo_house.yaml)
+name: thermobench
+
+services:
+  simulator:
+    build: .
+    image: thermobench/simulator:latest
+    container_name: thermobench-simulator
+    restart: unless-stopped
+    ports:
+      - "${TB_PORT:-8080}:8080"
+    volumes:
+      # bind mounts inside the service folder: code/scenario changes apply on
+      # container restart without rebuilding the image
+      - ./thermobench:/app/thermobench
+      - ./scenarios:/app/scenarios
+    environment:
+      TB_SCENARIO: ${TB_SCENARIO:-scenarios/demo_house.yaml}
+      TB_MQTT_HOST: ${TB_MQTT_HOST:-}   # set by the mqtt module override
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/api/status', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
