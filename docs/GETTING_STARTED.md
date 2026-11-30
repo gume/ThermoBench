@@ -58,6 +58,21 @@ API in §5, so the host only ever carries what you asked for.
 > This is the only step that needs a shell on the target. From then on the runtime
 > API is the whole interface — the tools never need ssh.
 
+One install per host, by default. The installer refuses to run when the agent
+container already belongs to another folder, instead of silently re-pointing it.
+To really run a second, independent stack next to the first, give it its own
+names and ports:
+
+```bash
+TB_RUNTIME_PROJECT=thermobench-runtime-2 TB_AGENT_CONTAINER=thermobench-runtime-2 \
+TB_STACK_PROJECT=thermobench2 TB_RUNTIME_PORT=8092 TB_PORT=8082 sh -s < install.sh
+```
+
+Each value names one thing: the agent's compose project and container, the app
+stack's compose project (containers become `thermobench2-simulator`, ...) and the
+two published ports. `bin/tbctl` picks the stack up through `TB_RUNTIME_URL`, so
+point it at `http://localhost:8092` for that one.
+
 > If a default port is taken on the target, set `TB_PORT` / `TB_RUNTIME_PORT` in
 > `<service-folder>/config/tb.env` and run `bin/tbctl restart` there.
 
@@ -97,7 +112,7 @@ HTTP through the tunnel to `/rapi/upload-tar?mirror=...`, which extracts it into
 the service folder on the target, deletes the files that exist only there inside
 the mirrored directories, then restarts the stack. Watch the response:
 `{"files_written": 80, "files_removed": [], "ok": true}`. Files deleted on your
-side disappear on the target too, so a stale module cannot keep running.
+side disappear on the target too, so a stale app cannot keep running.
 
 Only `runtime/` needs more: it is a running process, so
 
@@ -215,7 +230,7 @@ bin/tbctl test "-q -k room_passive"
 Expected tail of the output: `180 passed`.
 
 After an update, `bin/api-smoke.sh` is the faster health check: 48 `curl` calls against
-both APIs (stack, scenario build + upload, simulation control, MQTT, controller pods,
+both APIs (stack, scenario build + upload, simulation control, MQTT, controller apps,
 screenshots, Home Assistant), no pytest and no ssh. It cleans up after itself and exits
 non-zero on the first failure — see [API.md](API.md#the-smoke-script).
 
@@ -257,22 +272,18 @@ format), [SIMULATION.md](SIMULATION.md) (start/stop/speed/history) and
 [APPS.md](APPS.md) (what runs where). The full index is
 [docs/README.md](README.md).
 
-## 9. Run a controller pod against the simulation
+## 9. Run a controller app against the simulation
 
 The HeatpumpsN controller drives the boiler, three pumps and a pulsed mixer over MQTT.
-It needs the `mqtt` and `controllers` modules and the three-circuit scenario:
+It needs the `mqtt` and `heatpumpsn` apps and the three-circuit scenario:
 
 ```bash
-# on the target host, in the service folder: enable the modules once
-bin/tbctl deploy simulator mqtt heatpumpsn
-  >> config/tb.env
-bin/tbctl install && bin/tbctl up          # builds mosquitto + the controller image
-
-# from the dev machine, through the tunnel
+# from the dev machine, through the tunnel: deploy the broker and the controller
+bin/tbctl deploy mqtt heatpumpsn           # builds mosquitto + the controller image
 curl -s -X POST "http://localhost:8081/api/scenario?run=1&save=1" \
      -H 'Content-Type: text/yaml' --data-binary @scenarios/heatpumpsn_house.yaml | jq .name
-bin/tbctl controllers                      # heatpumpsn: local, stopped
-bin/tbctl app heatpumpsn up
+bin/tbctl apps                             # heatpumpsn: deployed, running
+bin/tbctl app heatpumpsn up                # if you stopped it
 bin/tbctl rapi "logs?service=heatpumpsn&tail=20"
 curl -s http://localhost:8081/api/sensors | jq '.sensors | with_entries(select(
        .key | test("burner_on|mixer1.position|mixer1.supply_temp|bathroom.temperature")))'
@@ -283,16 +294,15 @@ opens through a 30 s flush and tracks the 35 °C floor setpoint, the rooms warm 
 
 ## 10. Put it in Home Assistant
 
-Home Assistant is a module too. It runs next to the simulator, and a bridge turns every
+Home Assistant is a app too. It runs next to the simulator, and a bridge turns every
 simulated sensor and control into an HA entity.
 
 ```bash
-# on the target: enable the module (mqtt is needed for the bridge and discovery)
-#   bin/tbctl deploy mqtt heatpumpsn homeassistant screenshot
-#   TB_HA_PORT=8124
-bin/tbctl up                                # pulls the latest HA image, starts the bridge
+# from the dev machine: the app comes with mqtt (the bridge and discovery need it),
+# the latest HA image is pulled on the first start
+bin/tbctl ha start
 
-# from the dev machine: add one more forward to the tunnel, then
+# add one more forward to the tunnel, then
 ssh -N -L 8124:localhost:8124 -p 6622 gume@<host> &
 bin/tbctl ha status                         # reachable, not onboarded
 bin/tbctl ha onboard                        # owner "thermobench" + a long-lived token
@@ -323,7 +333,7 @@ bin/tbctl ha run heatpumpsn
 
 then Settings → Automations → Blueprints → *HeatpumpsN heating keep-alive* → create one
 automation per heating switch (interval 120 s). From now on Home Assistant is what keeps
-the demand alive, so set `HPN_HA_STUB=0` for the pod and restart it.
+the demand alive, so set `HPN_HA_STUB=0` for the controller app and restart it.
 
 Last, turn the instance into an **MCP server** so an agent can read and drive the plant:
 

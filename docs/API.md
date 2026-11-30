@@ -137,7 +137,7 @@ open http://localhost:8081/                   # dashboard
 
 ## MQTT
 
-With the `mqtt` module enabled the simulator publishes and subscribes on:
+With the `mqtt` app enabled the simulator publishes and subscribes on:
 
 ```
 publish    thermobench/<scenario>/time                              sim seconds
@@ -171,7 +171,7 @@ curl -s $API/components/mixer1/sensors | jq '.sensors.position'   # valve moved 
 ```
 
 A scenario with an `mqtt:` section additionally maps external topics onto its controls
-and sensors — that is how controller pods talk to the plant
+and sensors — that is how controller apps talk to the plant
 ([SCENARIO.md](SCENARIO.md#mqtt--mapping-an-external-controllers-topics),
 [CONTROLLERS.md](CONTROLLERS.md)).
 
@@ -182,9 +182,9 @@ announce itself to the runtime agent so the stack knows it is there:
 
 ```bash
 RAPI=http://localhost:8091/rapi
-curl -s -X POST $RAPI/controllers/register -H 'Content-Type: application/json' \
-     -d '{"name": "my_controller", "kind": "rest", "url": "http://10.0.0.5:8080"}'
-curl -s $RAPI/controllers | jq '.remote'    # alive while the heartbeat is < 120 s old
+curl -s -X POST $RAPI/apps/register -H 'Content-Type: application/json' \
+     -d '{"name": "my_controller", "kind": "controller", "url": "http://10.0.0.5:8080"}'
+curl -s $RAPI/apps | jq '.external'    # listed while the heartbeat is < 120 s old
 ```
 
 ## Everything `bin/tbctl` does, over the API
@@ -221,7 +221,7 @@ before any of this exists.
 
 Two details that only show up in practice:
 
-* run `POST /rapi/install` before `POST /rapi/up` when images are missing (a new module);
+* run `POST /rapi/install` before `POST /rapi/up` when images are missing (a new app);
   `up` starts what exists and does not build client-side contexts;
 * `up`, `down` and `restart` never recreate the agent's own container, so the HTTP request
   you are waiting on always gets an answer.
@@ -242,7 +242,7 @@ TB_SIM_URL=http://localhost:8081 TB_RUNTIME_URL=http://localhost:8091 bin/api-sm
 It is idempotent — it cleans up the files it uploads, unregisters the controller it
 registers, and starts the simulation again at the end — so it can be pointed at a stack
 someone is using. It is also the fastest way to find out whether a runtime is healthy
-after an update: it covers both APIs, the screenshot module, the controller pods and Home
+after an update: it covers both APIs, the screenshot app, the controller apps and Home
 Assistant, and it exits non-zero on the first failure.
 
 ```
@@ -252,9 +252,9 @@ $ bin/api-smoke.sh
   ok    stack + simulator status
 ...
 [Home Assistant (tbctl ha)]
-  ok    module status
+  ok    app status
   ok    integration scripts
-  ok    start the module
+  ok    start the app
   ok    republish the bridge
   ok    MCP endpoint (token hidden)
 

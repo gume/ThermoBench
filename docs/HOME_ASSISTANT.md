@@ -1,16 +1,16 @@
-# Home Assistant module
+# Home Assistant app
 
 > Part of the ThermoBench guides — index and task map: [docs/README.md](README.md).
 
 The simulator's job is the plant. Home Assistant is where you *use* it: dashboards,
 automations, history and the HeatpumpsN blueprint, next to the devices of a real house.
-This module runs Home Assistant next to the simulation and connects the two.
+This app runs Home Assistant next to the simulation and connects the two.
 
 | Container | Image | What it does |
 |---|---|---|
 | `homeassistant` | `ghcr.io/home-assistant/home-assistant:stable` (latest release) | Home Assistant itself, configuration in `volumes/homeassistant` |
 | `ha-bridge` | built here | publishes every simulated sensor and control to Home Assistant over MQTT discovery |
-| `mosquitto` | `eclipse-mosquitto:2` | the MQTT broker (`mqtt` module) that both talk to |
+| `mosquitto` | `eclipse-mosquitto:2` | the MQTT broker (`mqtt` app) that both talk to |
 
 Everything stays inside the service folder: the HA config is a bind mount under
 `volumes/`, the tokens live in `state/homeassistant.json`, both git-ignored. Nothing is
@@ -19,14 +19,15 @@ installed on either host.
 ## Enable and start
 
 ```bash
-# config/tb.env on the runtime host
 bin/tbctl deploy homeassistant          # mqtt comes along as a dependency
-TB_HA_PORT=8124          # host port; 8123 is often already taken
-TB_MQTT_PORT=1884        # 1883 is often already taken
-
-bin/tbctl up             # starts everything (pulls the HA image on first run)
-bin/tbctl ha status      # reachable? onboarded? token set? version?
+bin/tbctl ha start                      # pulls the HA image on first run, starts the bridge
+bin/tbctl ha status                     # reachable? onboarded? token set? version?
 ```
+
+Home Assistant is published on `TB_HA_PORT` (default 8124) and the broker on
+`TB_MQTT_PORT` (default 1884) because 8123 and 1883 are often taken on such hosts;
+both live in `config/tb.env` on the target. Deploy again (`bin/tbctl deploy
+homeassistant`) after changing a port.
 
 Home Assistant is then on `http://<host>:8124/`. Through a tunnel add one forward:
 
@@ -35,7 +36,7 @@ ssh -N -L 8081:localhost:8081 -L 8091:localhost:8091 -L 8124:localhost:8124 \
     -p 6622 gume@<host>
 ```
 
-The module is started *by the runtime manager*: `bin/tbctl up` (or
+The app is started *by the runtime manager*: `bin/tbctl up` (or
 `POST /rapi/ha/start`) brings up the containers, and the runtime refuses to onboard
 until Home Assistant answers.
 
@@ -106,13 +107,13 @@ automations. The blueprint repeats ON to a HeatpumpsN heating switch while it is
 firmware drops a circuit's demand when no ON arrives within `demand_timeout_s` (600 s).
 Create one automation per switch from the blueprint (interval 120 s).
 
-The same script publishes entities for the *pod*'s MQTT contract
+The same script publishes entities for the *controller app*'s MQTT contract
 (`heatpumpsn/controller/state/*` → `switch.heatpumpsn_controller_heating_loop_1`,
 `sensor.heatpumpsn_controller_temp_boiler`, …) so the blueprint has switches to bind.
-If you drive a real controller instead of the pod, skip it (`{"entities":false}`): the
+If you drive a real controller instead of the emulation, skip it (`{"entities":false}`): the
 firmware publishes its own discovery and two sources would fight.
 
-While the pod runs with `HPN_HA_STUB=1` it emulates Home Assistant's keep-alive itself.
+While the controller app runs with `HPN_HA_STUB=1` it emulates Home Assistant's keep-alive itself.
 Once the blueprint automations exist, set `HPN_HA_STUB=0` so only Home Assistant sends
 the ON repetitions.
 
@@ -147,7 +148,7 @@ The simulator publishes those booleans as JSON `true` / `false`, exactly what th
 discovery config declares as `payload_on` / `payload_off`.
 
 The boiler exposes two switches, as the real plant has two: `…_boiler1_on` is the master
-switch and `…_boiler1_heat_request` is the controller's relay. The HeatpumpsN pod drives
+switch and `…_boiler1_heat_request` is the controller's relay. The HeatpumpsN app drives
 the heat request, so the boiler stays on while its burner cycles.
 
 The bridge also reads the retained discovery configs back on startup, so entities an
@@ -167,7 +168,7 @@ curl localhost:8081/api/components/boiler1/controls   # -> {"on": true, "heat_re
 ## MCP (Model Context Protocol)
 
 Home Assistant ships an MCP server integration, which turns the whole instance — the
-simulated plant included — into tools an agent can call. The module installs it and
+simulated plant included — into tools an agent can call. The app installs it and
 hands out a token, so an MCP client needs no manual setup:
 
 ```bash
@@ -226,13 +227,13 @@ Boiler temperature 59.4 °C`. So an agent can read and drive the plant through H
 Assistant, exactly like a person would in the UI.
 
 Options on the integration (Settings → Devices & services → Model Context Protocol):
-expose all LLM APIs or only Assist, require admin, read-only. The defaults the module
+expose all LLM APIs or only Assist, require admin, read-only. The defaults the app
 writes are "all LLM APIs", admin required, not read-only.
 
 ## Customizing Home Assistant
 
 The instance is a normal Home Assistant with a normal `/config` folder — you can use it
-like any installation. The only rule is that the folder belongs to the module:
+like any installation. The only rule is that the folder belongs to the app:
 
 ```
 volumes/homeassistant/            # bind mount -> /config inside the container
@@ -317,12 +318,12 @@ Add integration*. Two that this project cares about:
 
 | integration | settings inside the stack |
 |---|---|
-| MQTT | broker `mosquitto`, port `1883`, no credentials (the `mqtt` module is open inside the compose network); the `mqtt` script does this for you |
+| MQTT | broker `mosquitto`, port `1883`, no credentials (the `mqtt` app is open inside the compose network); the `mqtt` script does this for you |
 | Model Context Protocol | installed by the `mcp` script, token in `state/homeassistant.json` |
 
 Two limits worth knowing: the supervisor is not installed (so **add-ons are not
 available** — no ESPHome dashboard, no Mosquitto add-on, no File editor; the broker is a
-module instead), and custom components must be placed under
+app instead), and custom components must be placed under
 `volumes/homeassistant/custom_components/<name>/` and picked up with a restart.
 
 If you want Home Assistant to talk to a *real* MQTT broker or real devices instead of the
@@ -348,7 +349,7 @@ release, delete the `TB_HA_IMAGE` line and run `bin/tbctl up` again.
 # backup: everything that matters is one folder
 tar czf ha-backup.tgz -C volumes homeassistant
 
-# reset (loses users, tokens, dashboards and history — the module re-onboards cleanly)
+# reset (loses users, tokens, dashboards and history — the app re-onboards cleanly)
 docker stop thermobench-ha && rm -rf volumes/homeassistant
 bin/tbctl ha onboard && bin/tbctl ha run mqtt && bin/tbctl ha run bridge
 
@@ -366,7 +367,7 @@ exclude noisy entities with `recorder: exclude: entity_globs:`.
 | endpoint | body | returns |
 |---|---|---|
 | `GET /rapi/ha` | – | url, port, reachable, onboarded, onboarding steps, username, `token_set`, version, scripts (`?reveal=1` adds the token) |
-| `POST /rapi/ha/start` | – | `docker compose up -d` for the module, then status |
+| `POST /rapi/ha/start` | – | `docker compose up -d` for the app, then status |
 | `POST /rapi/ha/onboard` | `username`, `password`, `name`, `language`, `lifespan`, `wait` | url, username, token, version, `owner_created` |
 | `POST /rapi/ha/token` | `token` | stored token + version |
 | `GET /rapi/ha/scripts` | – | name + description per script |

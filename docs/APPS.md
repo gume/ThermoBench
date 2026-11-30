@@ -179,6 +179,7 @@ those repositories and from the running containers, not from your dev folder.
 | runtime agent | 8091 | `TB_RUNTIME_PORT`, container 8090 |
 | MQTT broker | 1884 | `TB_MQTT_PORT`, container 1883 (1883 is often taken on the host) |
 | Home Assistant | 8124 | `TB_HA_PORT`, container 8123 |
+| app containers | `<TB_STACK_PROJECT>-<service>` | e.g. `thermobench-simulator`; the compose project is `TB_STACK_PROJECT` |
 | service folder | `<service folder>` | the only place apps read/write; `volumes/` holds their data |
 | docker socket | `/var/run/docker.sock` | mounted into the runtime agent only |
 

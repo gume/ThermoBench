@@ -10,7 +10,7 @@ simulator (`GET /api/guides` lists them, `GET /api/guides/<name>.md` returns one
 | [SCENARIO.md](SCENARIO.md) | the scenario file: components, ports, connections, parameters, the `mqtt:` mapping, writing a component type |
 | [APPS.md](APPS.md) | the deployable units: what exists, deploy/up/down, updating from GitHub, writing your own app, ports and volumes |
 | [CONTROLLERS.md](CONTROLLERS.md) | controllers (apps of kind `controller`): what they are, lifecycle, starting HeatpumpsN, running one on another machine |
-| [HOME_ASSISTANT.md](HOME_ASSISTANT.md) | the Home Assistant module: start, onboard, tokens, the MQTT bridge, integration scripts, MCP, **customizing Home Assistant** |
+| [HOME_ASSISTANT.md](HOME_ASSISTANT.md) | the Home Assistant app: start, onboard, tokens, the MQTT bridge, integration scripts, MCP, **customizing Home Assistant** |
 | [API.md](API.md) | the REST/MQTT surface as a workflow: build a scenario, upload it, run it, find controls and sensors |
 
 Nothing above duplicates the machine-readable side: the API documents itself

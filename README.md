@@ -73,7 +73,7 @@ containers; without docker, `bin/tbctl` uses a python virtualenv inside the fold
 │   └── screenshot/            #   headless-chromium screenshot service
 ├── scenarios/
 │   ├── demo_house.yaml        #   two-room demo, all controls on the dashboard
-│   └── heatpumpsn_house.yaml  #   three circuits driven by the HeatpumpsN pod
+│   └── heatpumpsn_house.yaml  #   three circuits driven by the HeatpumpsN app
 ├── tests/                     # pytest suite (runs on the remote host, see below)
 └── docs/                      # GETTING_STARTED, SCENARIO, APPS, CONTROLLERS, API
 ```
@@ -160,7 +160,7 @@ machine and the target.
   (bulk POST), `sensors` (flat), `state`, `history`, `diagram` (layout JSON),
   `diagram.svg` (scenario schematic with live values), `openapi.json`, and the Swagger
   UI on `/docs`.
-- MQTT (optional, `--mqtt-host` / enabled by the `mqtt` module):
+- MQTT (optional, `--mqtt-host` / enabled by the `mqtt` app):
   publish `{prefix}/{sim}/sensors/{comp}/{sensor}`, `{prefix}/{sim}/controls/{comp}/{ctrl}`
   and `{prefix}/{sim}/time`; a retained `{prefix}/{sim}/status` (`online`/`offline`, with a
   last-will) says whether the simulator is alive;
@@ -213,7 +213,7 @@ boiler stays on, while switching `on` off stops the burner for good (nothing reg
 
 Rooms are **passive**: a room has no controls at all — no thermostat, nothing to switch.
 It integrates the heat its emitters deliver, loses heat through its envelope and reports
-`temperature`. What decides heating is a controller (pod) or, inside a room, the AC unit,
+`temperature`. What decides heating is a controller app or, inside a room, the AC unit,
 which carries the only in-room thermostat (`on`, `mode`, `setpoint` + hysteresis).
 
 ### Extending with your own components
@@ -238,7 +238,7 @@ class HeatPump(Component):
         ...
 ```
 
-Register it by importing the module before loading the scenario
+Register it by importing the Python module that defines it before loading the scenario
 (e.g. `import mycomponents.heatpump` in a small launcher, or add the import to
 `thermobench/components/__init__.py`), then use `type: heatpump` in the scenario.
 Unknown types and bad connections are rejected at load time with clear errors.
@@ -265,14 +265,14 @@ folder (path traversal is rejected with 403).
 | `POST /rapi/upload?path=` | write one file (raw body) |
 | `POST /rapi/upload-tar` | extract a tar/tar.gz of the code into the service folder; `?mirror=a,b` also deletes files of those directories that the archive lacks (used by `tbctl push-api`) |
 | `POST /rapi/restart-agent` | bounce the agent container itself (after pushing `runtime/`); answers 202, then the caller polls `/rapi/health` |
-| `GET /rapi/screenshot?url=&full=1` | screenshot of a page (needs the `screenshot` module); PNG also saved under `volumes/shots/` |
+| `GET /rapi/screenshot?url=&full=1` | screenshot of a page (needs the `screenshot` app); PNG also saved under `volumes/shots/` |
 | `GET /rapi/apps` | available apps, deployed apps, container state, external registry |
 | `POST /rapi/deploy` | deploy a set of apps (`{"apps": [...]}`, default `TB_APPS`) |
 | `POST /rapi/apps/<name>/deploy` `·` `/up` `·` `/down` | fetch+build+start, start, stop one app |
 | `POST /rapi/apps/register` | register/heartbeat an app running elsewhere (TTL 120 s) |
 | `POST /rapi/apps/<name>/unregister` | drop it from the registry |
-| `GET /rapi/ha` | Home Assistant module status (`?reveal=1` includes the token) |
-| `POST /rapi/ha/start` | start the module containers (HA, the bridge, the broker) |
+| `GET /rapi/ha` | Home Assistant app status (`?reveal=1` includes the token) |
+| `POST /rapi/ha/start` | start the app containers (HA, the bridge, the broker) |
 | `POST /rapi/ha/onboard` | create the HA owner user + a long-lived token, store it in `state/homeassistant.json` |
 | `POST /rapi/ha/token` | adopt a token you created in the HA UI |
 | `GET /rapi/ha/scripts` `·` `POST /rapi/ha/scripts/<name>` | integration scripts: `mqtt`, `bridge`, `heatpumpsn`, `mcp`, `onboard` |
@@ -297,7 +297,7 @@ travel with the build:
 | [docs/SCENARIO.md](docs/SCENARIO.md) | scenario file reference: components, ports, parameters, the `mqtt:` mapping, examples |
 | [docs/APPS.md](docs/APPS.md) | apps: what exists, deploy/up/down, ports, volumes, extra repositories, refreshing from GitHub |
 | [docs/CONTROLLERS.md](docs/CONTROLLERS.md) | controllers (apps of kind `controller`): lifecycle, HeatpumpsN, local vs remote, writing your own |
-| [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md) | the Home Assistant module: onboarding and tokens over the API, the MQTT bridge, integration scripts, MCP, **customizing Home Assistant** |
+| [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md) | the Home Assistant app: onboarding and tokens over the API, the MQTT bridge, integration scripts, MCP, **customizing Home Assistant** |
 | [docs/API.md](docs/API.md) | the REST API as a workflow: build a scenario, upload, run, drive it |
 
 The API documents itself, always in sync with the running build:
@@ -313,7 +313,7 @@ The API documents itself, always in sync with the running build:
 
 `bin/tbctl docs` prints all of these URLs for the current tunnel ports.
 
-## Controllers (pods)
+## Controller apps
 
 A **controller** is an external brain that drives the plant through the simulator's
 controls and sensors — it may run as a container next to the simulator or anywhere
@@ -321,12 +321,12 @@ else that can reach the same MQTT broker or REST API. Controllers may come and g
 and there can be several at once.
 
 ```bash
-bin/tbctl controllers                  # list pods: local containers + registered remotes
+bin/tbctl apps                         # list apps: local containers + registered remotes
 bin/tbctl app heatpumpsn up            # start it (compose profile "heatpumpsn")
 bin/tbctl app heatpumpsn down
 ```
 
-The first pod is **HeatpumpsN** ([controllers/heatpumpsn](controllers/heatpumpsn)), an
+The first controller app is **HeatpumpsN** ([apps/heatpumpsn](apps/heatpumpsn)), an
 emulation of the ESP32 firmware of the same name: it reads three temperatures, drives
 the heater relay, three pump relays and the pulsed open/close motor of a three-way
 mixer, and speaks the firmware's MQTT contract unchanged
@@ -347,7 +347,7 @@ curl -s -X POST "http://localhost:8081/api/scenario?run=1&save=1" \
 Details, the full topic table and the list of emulated firmware rules:
 [docs/CONTROLLERS.md](docs/CONTROLLERS.md).
 
-## Modules (selective containers)
+## Apps (selective containers)
 
 Deploy them on the target, e.g. `bin/tbctl deploy mqtt screenshot`,
 then restart (`POST /rapi/restart` or `bin/tbctl restart`).
@@ -355,7 +355,7 @@ then restart (`POST /rapi/restart` or `bin/tbctl restart`).
 - **mqtt** — mosquitto broker on host port `TB_MQTT_PORT` (default 1884; 1883 is often
   already taken); the simulator then publishes sensors and subscribes to control
   topics automatically (service name `mosquitto`). If the target already runs an
-  MQTT broker on the host (e.g. on 1883), skip this module and set
+  MQTT broker on the host (e.g. on 1883), skip this app and set
   `TB_MQTT_HOST=172.17.0.1` (docker bridge gateway = the host) in `config/tb.env`
   instead — the simulator will use the host's broker.
 - **control** — demo control logic: a thermostat that reads the room sensor and drives
@@ -413,13 +413,15 @@ bin/api-smoke.sh --list     # print the curl calls without running them
 | `TB_SCENARIO` | `scenarios/demo_house.yaml` | scenario file inside the folder |
 | `TB_APPS` | `simulator` | apps `POST /rapi/deploy` deploys when the body names none |
 | `TB_EXTRA_REPOS` | empty | extra app repositories searched for `apps/<name>/app.json` |
-| `TB_MQTT_PORT` / `TB_HA_PORT` | 1884 / 8124 | module host ports (host-level services often use 1883/8123) |
+| `TB_MQTT_PORT` / `TB_HA_PORT` | 1884 / 8124 | app host ports (host-level services often use 1883/8123) |
 | `TB_MQTT_HOST` | empty | broker for the simulator's MQTT bridge; `172.17.0.1` = the host's own broker |
 | `TB_HA_IMAGE` | `ghcr.io/home-assistant/home-assistant:stable` | pin a Home Assistant release instead of following `stable` |
 | `TZ` | `UTC` | time zone of the Home Assistant container |
 | `TB_AUTOSTART` | `0` | `1` starts the live clock together with the container |
-| `HPN_HA_STUB` / `HPN_FLOOR_SETPOINT` / `HPN_TICK_S` | 1 / 35 / 2 | HeatpumpsN pod: emulate HA keep-alive, floor setpoint, control cycle |
+| `HPN_HA_STUB` / `HPN_FLOOR_SETPOINT` / `HPN_TICK_S` | 1 / 35 / 2 | HeatpumpsN app: emulate HA keep-alive, floor setpoint, control cycle |
 | `TB_HOST_DIR` | set by `install.sh` | absolute path of the service folder; the agent mounts it under that name too, so `docker compose build` can read the sources |
+| `TB_STACK_PROJECT` | `thermobench` | compose project of the app stack; containers are `<project>-<service>`. Only a second install on one host needs another value |
+| `TB_RUNTIME_PROJECT` / `TB_AGENT_CONTAINER` | `thermobench-runtime` | compose project and container name of the agent itself |
 | `TB_REPO` | github URL | used by `install.sh` and `refresh` |
 
 ## Safety / confinement

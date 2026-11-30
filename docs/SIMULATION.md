@@ -99,11 +99,11 @@ setting).
 | **Connections** | the scenario's wiring, as a list |
 
 The drawing comes from `GET /api/diagram.svg`, so it can be embedded anywhere (that is
-also how `bin/tbctl shot` and the screenshot module capture it).
+also how `bin/tbctl shot` and the screenshot app capture it).
 
 ## MQTT (optional)
 
-With the `mqtt` module enabled the simulator publishes `sensors/...` and `controls/...`
+With the `mqtt` app enabled the simulator publishes `sensors/...` and `controls/...`
 every step, announces `<prefix>/<scenario>/status` = `online`/`offline` (retained, with a
 last will), and accepts writes on `control/<component>/<control>/set` plus the `pulse`
 variant for momentary controls. Topics, payload shapes and examples:
@@ -140,4 +140,4 @@ and [README](../README.md#runtime-api-rapi-served-by-the-runtime-agent-on-port-t
 
 `TB_AUTOSTART=1` in `config/tb.env` makes the container start the live clock on boot
 (entrypoint flag `--autostart`). Without it the plant is loaded but stopped, which is what
-you want when a controller pod or Home Assistant should decide when things move.
+you want when a controller app or Home Assistant should decide when things move.

@@ -1,6 +1,6 @@
 """Publish the simulated HeatpumpsN controller to Home Assistant (MQTT discovery).
 
-The controller pod (``controllers/heatpumpsn``) speaks the same MQTT contract as the
+The controller app (``apps/heatpumpsn``) speaks the same MQTT contract as the
 firmware: it consumes ``{base}/cmd/...`` and publishes ``{base}/state/...``. This
 one-shot publisher gives Home Assistant entities for that contract, so the
 HeatpumpsN blueprint (heating keep-alive) has switches to bind and the controller

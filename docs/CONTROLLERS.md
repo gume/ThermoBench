@@ -122,7 +122,7 @@ Rules of thumb:
 
 ## HeatpumpsN
 
-`controllers/heatpumpsn` emulates the ESP32 firmware in `~/Work/HeatpumpsN`
+`apps/heatpumpsn` emulates the ESP32 firmware in `~/Work/HeatpumpsN`
 ([github.com/gume/HeatpumpsN](https://github.com/gume/HeatpumpsN)). The point is to run
 the real control logic against the simulated plant: same MQTT contract, same rules,
 mocked hardware.

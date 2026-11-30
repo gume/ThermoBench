@@ -9,7 +9,7 @@ everything over the API. Two scenarios ship with the repo:
 | file | what it shows |
 |---|---|
 | [scenarios/demo_house.yaml](../scenarios/demo_house.yaml) | two circuits, mixer + radiator + floor + AC, all controls on the dashboard |
-| [scenarios/heatpumpsn_house.yaml](../scenarios/heatpumpsn_house.yaml) | three circuits driven by the HeatpumpsN controller pod, mixer before the pump, plus an air unit in the living room |
+| [scenarios/heatpumpsn_house.yaml](../scenarios/heatpumpsn_house.yaml) | three circuits driven by the HeatpumpsN controller app, mixer before the pump, plus an air unit in the living room |
 
 Machine-readable companion: `GET /api/scenario/schema` (JSON Schema, with the full
 component catalogue under `x-component-types`) and `GET /api/component-types`.
@@ -101,7 +101,7 @@ unregulated, whatever `heat_request` says.
 
 **Rooms are passive.** A room has no controls at all — no thermostat, nothing to switch: it
 sums the heat its emitters deliver, loses heat through its envelope and publishes
-`temperature`. What decides whether heating runs is a controller (a pod, see
+`temperature`. What decides whether heating runs is a controller app (see
 [CONTROLLERS.md](CONTROLLERS.md)) or, inside a room, the AC unit, which is the only
 component with a room thermostat (`on`, `mode`, `setpoint`, `hysteresis_c`).
 
@@ -234,6 +234,6 @@ class HeatPump(Component):
         ...  # read self._controls / self._params, write self._sensors / self._outputs
 ```
 
-Import the module before the scenario is loaded (e.g. from
+Import the Python module that defines it before the scenario is loaded (e.g. from
 `thermobench/components/__init__.py`), then use `type: heatpump`. The new type shows up
 in `/api/component-types`, in the scenario schema and on the dashboard automatically.
