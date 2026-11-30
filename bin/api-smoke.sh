@@ -92,7 +92,7 @@ text  "one guide (markdown)"        "$SIM/api/guides/README.md" "ThermoBench doc
 section "build images (tbctl install)"
 call  "install / venv refresh"      POST "$RAPI/rapi/install"
 
-section "push code, read it, clean up (tbctl push-api / sync)"
+section "push code, read it, clean up (tbctl push-api)"
 callj "write one file"              POST "$RAPI/rapi/upload?path=state/api-smoke.txt" \
       '.ok and .size > 0' --data-binary 'thermobench api smoke test'
 callj "read it back"                GET  "$RAPI/rapi/file?path=state/api-smoke.txt" \
@@ -110,7 +110,7 @@ callj "the tarball arrived"         GET  "$RAPI/rapi/file?path=state/api-smoke-t
       '.content | contains("tarball")'
 call  "clean the tarball up"        DELETE "$RAPI/rapi/file?path=state/api-smoke-tar.txt"
 
-section "logs and exec (tbctl logs / ssh)"
+section "logs and exec (tbctl logs, POST /rapi/exec)"
 call  "simulator logs"              GET  "$RAPI/rapi/logs?service=simulator&tail=5"
 callj "exec inside the simulator"   POST "$RAPI/rapi/exec" \
       '.stdout | contains("thermobench")' -H 'Content-Type: application/json' \
@@ -129,7 +129,7 @@ else
   fi
 fi
 
-section "test suite on the remote host (tbctl ratest)"
+section "test suite on the remote host (tbctl test)"
 callj "pytest inside the container" POST "$RAPI/rapi/test?args=-q" \
       '.ok and (.output | contains("passed"))'
 

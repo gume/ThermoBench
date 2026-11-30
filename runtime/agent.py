@@ -491,7 +491,7 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
         """Make the service folder readable/manageable by the host user.
 
         Uploaded files are written by the container user; without this the folder
-        can end up 0600 and the ssh fallback (bin/tbctl sync/deploy) cannot read it.
+        can end up 0600 and a later build or a host-side `git pull` cannot read it.
         """
         for root, dirs, files in os.walk(TB_HOME):
             try:

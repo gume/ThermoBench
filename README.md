@@ -18,19 +18,22 @@ New here? Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 
 ```
  dev machine (this repo, WSL)                headless target host (docker)
- ┌──────────────────────────┐   tunnel/ssh   ┌──────────────────────────────────────┐
+ ┌──────────────────────────┐   your tunnel  ┌──────────────────────────────────────┐
  │ bin/tbctl                │ ─────────────► │ <service folder> (e.g. /opt/thermobench) │
- │  push-api ── HTTP tar ──►│  localhost:    │  ┌─────────────┐  ┌──────────────┐  │
- │  rapi/shot/ratest ◄──────┼── 8091 ──────► │  │ runtime     │  │ simulator    │  │
- │  git push (optional)     │                │  │ agent       │──│ (dashboard + │  │
- │  scp/rsync (optional)    │── ssh ────────►│  │ /rapi/*     │  │  REST + MQTT)│  │
- └──────────────────────────┘                │  └─────────────┘  └──────┬───────┘  │
-                                             │        docker.sock ▲         │       │
-                                             │  modules (profiles): mqtt,   │       │
-                                             │  control, homeassistant,     │       │
+ │  TB_RUNTIME_URL          │   localhost:   │  ┌─────────────┐  ┌──────────────┐  │
+ │                          │ ── 8091 ─────► │  │ runtime     │  │ simulator    │  │
+ │  lifecycle   /rapi/*     │                │  │ agent       │──│ (dashboard + │  │
+ │  push-api    HTTP tar    │                │  │ /rapi/*     │  │  REST + MQTT)│  │
+ │  rapi/shot/test ◄────────┤ ── 8081 ◄────► │  └─────────────┘  └──────┬───────┘  │
+ │  api (simulator REST)    │                │        docker.sock ▲         │       │
+ │  git push (optional)     │                │  modules (profiles): mqtt,   │       │
+ └──────────────────────────┘                │  control, homeassistant,     │       │
                                              │  screenshot ◄────────────────┘       │
                                              └──────────────────────────────────────┘
 ```
+
+One channel only: HTTP to the runtime API. `bin/tbctl` never uses ssh, rsync or a
+shared filesystem — you create the tunnel, it does the calls.
 
 Everything on the target lives inside the service folder (the actual folder
 `install.sh` runs from, e.g. `/opt/thermobench` — never the home root). Nothing is
@@ -75,13 +78,18 @@ containers; without docker, `bin/tbctl` uses a python virtualenv inside the fold
 
 ## Quick start (local, dev machine)
 
+With `TB_RUNTIME_URL` unset (the default) `tbctl` manages the machine it runs on:
+
 ```bash
 git clone https://github.com/gume/ThermoBench.git && cd ThermoBench
 bin/tbctl install          # docker if available, otherwise .venv inside this folder
 bin/tbctl up               # simulator on :8081, runtime API on :8091 (check free ports first: ss -tln)
 # dashboard: http://localhost:8081/    API: http://localhost:8081/api/status
-bin/tbctl down
+bin/tbctl stop             # `down` and `stop` are the same command
 ```
+
+Set `TB_RUNTIME_URL=http://localhost:8091` in `config/tb.env` and the same commands
+target a remote stack through your tunnel instead.
 
 Headless run without the web server:
 
@@ -95,32 +103,39 @@ See [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) for the full walkthrough.
 In short:
 
 ```bash
-# 0. check which ports are free on the target (its 8080/8090/1883/8123 may be taken):
-ssh user@<remote-ip> 'ss -tln'
-
-# 1. on the headless host (has docker): pick a dedicated folder and install INTO it
-#    (the installer uses the folder it runs from and refuses the home root ~):
-ssh user@<remote-ip> 'mkdir -p /opt/thermobench && cd /opt/thermobench && curl -sL https://raw.githubusercontent.com/gume/ThermoBench/main/install.sh | sh'
-#    -> clones into /opt/thermobench, builds images, starts simulator (:8081) + runtime agent (:8091)
+# 1. on the headless host (has docker), in a console of your own: pick a dedicated
+#    folder and install INTO it (the installer uses the folder it runs from and
+#    refuses the home root ~):
+mkdir -p /opt/thermobench && cd /opt/thermobench
+curl -sL https://raw.githubusercontent.com/gume/ThermoBench/main/install.sh | sh
+#    -> clones into /opt/thermobench, builds images, starts simulator (:8081) +
+#       runtime agent (:8091)
 #    -> if a default port is taken there, set TB_PORT/TB_RUNTIME_PORT in
 #       /opt/thermobench/config/tb.env and run: bin/tbctl restart
-#    -> on the dev machine set TB_REMOTE_HOME=/opt/thermobench in config/tb.env (ssh commands)
 
-# 2. from the dev machine, open a tunnel to the given IP:port:
+# 2. open your own tunnel to the runtime agent port (the API is unauthenticated,
+#    so keep it on localhost and never publish it):
 ssh -N -L 8081:localhost:8081 -L 8091:localhost:8091 user@<remote-ip>
 
-# 3. verify and use:
-bin/tbctl rapi health                 # runtime API via localhost:8091
+# 3. on the dev machine, point tbctl at that tunnel — this is the only channel
+#    it ever uses (no ssh, no rsync):
+echo 'TB_RUNTIME_URL=http://localhost:8091' >> config/tb.env
+bin/tbctl status                      # remote mode: one HTTP request
 curl -s http://localhost:8081/api/status
 ```
 
-Code transfer to the remote (pick one; none of them install anything on either host):
+Everything the runtime manager does is one `/rapi/*` request, so anything that
+speaks HTTP can drive the stack; `bin/tbctl` is just a thin wrapper.
+
+Code transfer to the remote (none of these install anything on either host):
 
 | method | command | notes |
 |---|---|---|
 | HTTP push through the tunnel (default workflow) | `bin/tbctl push-api` | tar.gz → `POST /rapi/upload-tar`, then restarts the stack. No git, no ssh needed |
-| ssh/rsync | `bin/tbctl sync` / `bin/tbctl deploy` | needs `TB_HOST` in `config/tb.env` |
-| git (optional) | `git push` then `POST /rapi/refresh` | remote does `git pull` + restart |
+| git (optional) | `git push` then `POST /rapi/refresh` | the target does `git pull` + restart on its own clone |
+
+There is no ssh/rsync path: the runtime API is the only channel between the dev
+machine and the target.
 
 ## Running the simulation
 
@@ -258,10 +273,10 @@ folder (path traversal is rejected with 403).
 | `GET /rapi/ha/mcp` | MCP endpoint for agents: transport, URL and token (`?reveal=0` hides it) |
 | `GET /rapi/openapi.json` `·` `GET /rapi/docs` | this API as OpenAPI 3.0 / Swagger UI |
 
-Dev-side shortcuts (through the tunnel): `bin/tbctl rapi <path>`,
-`bin/tbctl push-api`, `bin/tbctl shot <url> <out.png>`, `bin/tbctl ratest`,
-`bin/tbctl controllers`, `bin/tbctl ctl <name> up|down`, `bin/tbctl ha <action>`,
-`bin/tbctl docs`.
+Dev-side shortcuts (all HTTP through your tunnel): `bin/tbctl rapi <path>`,
+`bin/tbctl api <path>`, `bin/tbctl push-api`, `bin/tbctl shot <url> <out.png>`,
+`bin/tbctl test`, `bin/tbctl controllers`, `bin/tbctl ctl <name> up|down`,
+`bin/tbctl ha <action>`, `bin/tbctl docs`.
 
 ## Documentation
 
@@ -361,16 +376,15 @@ The test suite is part of the simulator image (`tests/` + `pytest` are installed
 the image and bind-mounted), so tests run on the target, not on the dev machine:
 
 ```bash
-bin/tbctl ratest                 # via the tunnel: POST localhost:8091/rapi/test
-# or directly:
-curl -s -X POST "http://localhost:8091/rapi/test?args=-q"
-# or over ssh:
-bin/tbctl test                   # forwards to the remote when TB_HOST is set
+bin/tbctl test                   # remote mode: POST /rapi/test, pytest in the container
+bin/tbctl test "-q -k controller"   # extra args narrow the run
+curl -s -X POST "http://localhost:8091/rapi/test?args=-q"   # same thing without tbctl
 ```
 
-Expected: `174 passed` — components, engine, scenario validation, REST API, MQTT mapping
+Expected: `180 passed` — components, engine, scenario validation, REST API, MQTT mapping
 and payloads, the HA bridge discovery contract, Home Assistant manager, controller
-emulation, runtime agent (including route/OpenAPI parity), and the diagram layout.
+emulation, runtime agent (including route/OpenAPI parity), the runtime manager's
+dispatch table and help text, and the diagram layout.
 
 The API itself has a smoke test that needs no pytest and no ssh — plain `curl` and `jq`
 against the two tunnel ports. Use it to check a runtime you just updated:
@@ -385,9 +399,8 @@ bin/api-smoke.sh --list     # print the curl calls without running them
 
 | var | default | meaning |
 |---|---|---|
-| `TB_HOST` | empty | `user@ip` of the target; enables ssh-forwarded lifecycle commands |
-| `TB_REMOTE_HOME` | `/opt/thermobench` | service folder on the target (the folder where install.sh ran there) |
-| `TB_SSH_PORT` / `TB_SSH_KEY` | 22 / — | ssh options for `sync`/`deploy`/`tunnel`/`ssh` |
+| `TB_RUNTIME_URL` | empty | runtime API base URL, e.g. `http://localhost:8091` through your tunnel. Set = remote mode (HTTP only); empty = manage this machine |
+| `TB_SIM_URL` | `http://localhost:$TB_PORT` | where `tbctl api` / `tbctl shot` find the simulator |
 | `TB_PORT` | 8081 | published port of the simulator dashboard/API (8080 is often taken — check `ss -tln` on the target) |
 | `TB_RUNTIME_PORT` | 8091 | published port of the runtime agent (`/rapi/*`) — tunnel this one |
 | `TB_SCENARIO` | `scenarios/demo_house.yaml` | scenario file inside the folder |
@@ -400,7 +413,7 @@ bin/api-smoke.sh --list     # print the curl calls without running them
 | `TB_AUTOSTART` | `0` | `1` starts the live clock together with the container |
 | `HPN_HA_STUB` / `HPN_FLOOR_SETPOINT` / `HPN_TICK_S` | 1 / 35 / 2 | HeatpumpsN pod: emulate HA keep-alive, floor setpoint, control cycle |
 | `TB_MODE` | auto | `docker` or `venv` runtime mode |
-| `TB_REPO` / `TB_INSTALL_URL` | github URLs | used by `install.sh` / `refresh` |
+| `TB_REPO` | github URL | used by `install.sh` and `refresh` |
 
 ## Safety / confinement
 

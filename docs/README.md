@@ -60,8 +60,9 @@ The same files are in this folder, so an editor or the repository works just as 
 * Ports: `8081` = simulator (dashboard + REST), `8091` = runtime agent (`/rapi/*`),
   `8124` = Home Assistant, `1884` = MQTT. All of them are configurable in
   `config/tb.env`; the commands below assume the defaults.
-* `bin/tbctl …` runs inside the service folder (`/home/gume/Work/ThermoBench` here) and
-  talks to the runtime through the tunnel.
+* `bin/tbctl …` runs inside the service folder and talks only to the runtime API named
+  by `TB_RUNTIME_URL` (your tunnel, e.g. `http://localhost:8091`); with that variable
+  empty it manages the machine it runs on instead.
 * Anything the runtime does to the plant goes through the simulator's API; anything it
   does to containers goes through docker inside the service folder. Nothing is
   installed on a host.

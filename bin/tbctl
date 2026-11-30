@@ -1,50 +1,49 @@
 #!/usr/bin/env bash
-# tbctl — ThermoBench L0 runtime manager.
+# tbctl — ThermoBench runtime manager.
 #
 # Everything happens inside the service folder (this repo). Nothing is
 # installed on any host: docker mode builds and runs containers; venv mode
 # uses a python virtualenv inside the folder.
 #
-# Local mode:  TB_HOST empty — manage the simulator on this machine.
-# Remote mode: TB_HOST=user@ip in config/tb.env — lifecycle commands are
-#              forwarded over ssh to $TB_REMOTE_HOME on the target.
+# Two modes, decided by TB_RUNTIME_URL in config/tb.env:
 #
-# Commands:
+#   Remote  TB_RUNTIME_URL=http://localhost:8091 — this machine only talks to
+#           the runtime API at that address (point it at your own tunnel; the
+#           API is unauthenticated, keep it on localhost). Every command is one
+#           HTTP request: no ssh, no rsync, no shared filesystem.
+#   Local   TB_RUNTIME_URL empty — the stack runs on the machine you are on.
+#
+# Commands (remote mode forwards each one to the matching /rapi/* route):
 #   install          build images (docker) or create .venv + pip install (venv)
 #   up|start         start the stack (simulator + enabled modules)
 #   down|stop        stop the stack
-#   restart          stop + start (picks up rebuilt images / synced code)
+#   restart          stop + start (picks up rebuilt images / pushed code)
 #   status           stack status + simulator /api/status
-#   logs [svc] [-f]  logs of the stack (or one service)
-#   ps               docker compose ps (docker mode)
-#   test             run the pytest suite (uses .venv when present)
+#   ps               containers (docker mode)
+#   logs [svc] [n]   last n lines of the stack log, or of one service
+#   test [args]      run the pytest suite — in remote mode on the target host,
+#                    inside the simulator container (POST /rapi/test)
 #   refresh          git pull from GitHub + install + restart
-#   sync             rsync this folder to the remote service folder (needs TB_HOST)
-#   deploy           sync + restart on the remote
-#   install-remote   run install.sh on the remote host over ssh (needs TB_HOST)
-#   tunnel           ssh -L $TB_PORT:localhost:$TB_PORT (needs TB_HOST)
-#   ssh [cmd]        open a shell (or run cmd) in the remote service folder
-#   api <path>       curl the simulator REST API (via tunnel or remote curl)
 #
-# Tunnel workflow (no ssh needed for code transfer): tunnel the runtime agent
-# port, e.g.  ssh -N -L 8090:localhost:8090 $TB_HOST   (or your own tunnel), then
-#   rapi <path> [curl-args...]   call the runtime API: status, logs?service=..,
-#                                files?path=.., file?path=..&download=1, exec ...
-#   push-api [--no-restart]      push this folder as tar.gz over HTTP to the
-#                                runtime API (/rapi/upload-tar), then restart
+# Code transfer (the only way code reaches a remote stack):
+#   push-api [--no-restart]      tar.gz of this folder -> POST /rapi/upload-tar
+#
+# Runtime API helpers, all HTTP:
+#   rapi <path> [curl-args...]   call /rapi/<path>: health, status,
+#                                logs?service=.., files?path=.., file?path=..
+#                                &download=1, exec, ...
+#   api <path>                   call the simulator: <TB_SIM_URL>/api/<path>
+#                                (default "status"; a path starting with "/" is
+#                                used as-is, e.g. /docs) — the twin of `rapi`
 #   shot <url> <out.png>         screenshot of a page via the runtime API
-#   ratest [pytest-args]         run the test suite ON THE REMOTE HOST
-#                                (POST /rapi/test, inside the simulator container)
-#                                extra args narrow the run, e.g. "-q -k controller"
 #   controllers | pods           list controller pods (local + registered remote)
 #   ctl <name> up|down           start/stop one controller container
-#   ha [action]                  Home Assistant module: status|start|onboard|
+#   ha <action>                  Home Assistant module: status|start|onboard|
 #                                token <t>|scripts|mcp|run <name> [json]
 #   docs                         URLs of the API documentation (Swagger UI)
 #
-# Ports: defaults are TB_PORT=8081 and TB_RUNTIME_PORT=8091 (8080/8090 are often
-# taken on target hosts). Check free ports on the target with: ssh <host> 'ss -tln'
-# `up` warns if a configured port is already in use.
+# Ports: TB_PORT=8081 is the simulator, TB_RUNTIME_PORT=8091 the runtime API.
+# `up` warns if a port it needs to publish is already in use.
 set -euo pipefail
 
 TB_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -52,18 +51,20 @@ TB_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # config/tb.env uses ":=" defaults, so real environment variables win over it
 if [ -f "$TB_HOME/config/tb.env" ]; then . "$TB_HOME/config/tb.env"; fi
 : "${TB_REPO:=https://github.com/gume/ThermoBench.git}"
-: "${TB_INSTALL_URL:=https://raw.githubusercontent.com/gume/ThermoBench/main/install.sh}"
-: "${TB_HOST:=}"                 # e.g. gume@192.168.1.50 (empty = local)
-: "${TB_REMOTE_HOME:=/opt/thermobench}"   # folder where install.sh ran on the target
-: "${TB_SSH_PORT:=22}"
-: "${TB_SSH_KEY:=}"
 : "${TB_PORT:=8081}"
 : "${TB_RUNTIME_PORT:=8091}"
+: "${TB_RUNTIME_URL:=}"          # e.g. http://localhost:8091 — empty means local mode
+: "${TB_SIM_URL:=http://localhost:$TB_PORT}"
 : "${TB_SCENARIO:=scenarios/demo_house.yaml}"
 : "${TB_MODULES:=}"
 : "${TB_EXTRA_REPOS:=}"
 : "${TB_HA_IMAGE:=ghcr.io/home-assistant/home-assistant:stable}"
 : "${TB_MODE:=auto}"
+
+RAPI="${TB_RUNTIME_URL:-http://localhost:$TB_RUNTIME_PORT}"
+RAPI="${RAPI%/}"
+TB_SIM_URL="${TB_SIM_URL%/}"
+if [ -n "$TB_RUNTIME_URL" ]; then REMOTE=1; else REMOTE=0; fi
 
 # docker compose interpolates ${VAR} from the environment, so the settings below must
 # be exported for the containers to see them (the runtime agent reads TB_MODULES to
@@ -85,9 +86,9 @@ detect_mode() {
     *) die "unknown TB_MODE '$TB_MODE' (auto|docker|venv)" ;;
   esac
 }
-MODE="$(detect_mode)"
+if [ "$REMOTE" = 1 ]; then MODE=remote; else MODE="$(detect_mode)"; fi
 
-# warn if a configured port is already listening on this host
+# warn if a port this stack publishes is already listening on this host
 port_in_use() {
   local port="$1"
   if command -v ss >/dev/null 2>&1; then
@@ -110,18 +111,11 @@ warn_ports() {
   local p
   for p in "$TB_PORT" "$TB_RUNTIME_PORT"; do
     if port_in_use "$p"; then
-      log "WARN: port $p is already in use on this host; pick a free port (ss -tln) and set it in config/tb.env"
+      log "WARN: port $p is already in use on this host; pick a free port and set it in config/tb.env"
     fi
   done
   return 0
 }
-
-SSH_ARGS=(-p "$TB_SSH_PORT")
-[ -n "$TB_SSH_KEY" ] && SSH_ARGS+=(-i "$TB_SSH_KEY")
-
-remote()     { ssh "${SSH_ARGS[@]}" "$TB_HOST" "$@"; }
-remote_sh()  { remote "cd '$TB_REMOTE_HOME' && $1"; }
-need_remote() { [ -n "$TB_HOST" ] || die "this command needs TB_HOST set in $TB_HOME/config/tb.env"; }
 
 # ---- docker compose helpers ---------------------------------------------------
 COMPOSE_ARGS=()
@@ -156,7 +150,7 @@ clone_extra_repos() {
   done
 }
 
-# ---- local lifecycle commands ---------------------------------------------------
+# ---- local lifecycle (this machine) ---------------------------------------------
 cmd_install() {
   clone_extra_repos
   case "$MODE" in
@@ -267,92 +261,98 @@ cmd_refresh() {
   cmd_restart
 }
 
-# ---- cross-machine commands -----------------------------------------------------
-cmd_sync() {
-  need_remote
-  log "syncing $TB_HOME/ -> $TB_HOST:$TB_REMOTE_HOME/"
-  local excl=(--exclude .git --exclude .venv --exclude .run --exclude __pycache__
-              --exclude '*.pyc' --exclude .pytest_cache --exclude config/tb.env --exclude modules.d)
-  if command -v rsync >/dev/null 2>&1; then
-    rsync -a "${excl[@]}" -e "ssh ${SSH_ARGS[*]}" "$TB_HOME/" "$TB_HOST:$TB_REMOTE_HOME/"
+# ---- remote lifecycle: one HTTP request per command (runtime API only) ----------
+rapi_call() {   # rapi_call METHOD PATH [curl-args...]
+  local method="$1" path="$2"; shift 2
+  case "$method" in
+    GET)  curl -sS "$RAPI/rapi/$path" "$@" ;;
+    POST) curl -sS -X POST "$RAPI/rapi/$path" "$@" ;;
+    *)    die "internal: bad method $method" ;;
+  esac
+  echo
+}
+
+cmd_remote_ps() {
+  local body
+  body="$(curl -sS "$RAPI/rapi/status")"
+  if command -v jq >/dev/null 2>&1; then
+    printf '%s' "$body" | jq -r '
+      if .stack.containers then
+        (.stack.containers[] | [.Name // .name, .State // .state, .Status // .status] | @tsv)
+      else (.stack.processes // {} | tostring) end'
   else
-    tar cz -C "$TB_HOME" "${excl[@]}" . | remote "mkdir -p '$TB_REMOTE_HOME' && tar xz -C '$TB_REMOTE_HOME'"
-  fi
-  log "sync done"
-}
-
-cmd_deploy() { cmd_sync; remote_sh "bin/tbctl restart"; }
-
-cmd_install_remote() {
-  need_remote
-  log "running install.sh on $TB_HOST (service folder $TB_REMOTE_HOME)"
-  remote "curl -sL '$TB_INSTALL_URL' | TB_HOME='$TB_REMOTE_HOME' sh"
-}
-
-cmd_tunnel() {
-  need_remote
-  log "tunnel localhost:$TB_PORT -> $TB_HOST:$TB_PORT (Ctrl-C to close)"
-  exec ssh "${SSH_ARGS[@]}" -N -L "$TB_PORT:localhost:$TB_PORT" "$TB_HOST"
-}
-
-cmd_ssh() {
-  need_remote
-  if [ $# -gt 0 ]; then remote_sh "$*"
-  else exec ssh -t "${SSH_ARGS[@]}" "$TB_HOST" "cd '$TB_REMOTE_HOME' && exec bash -l"; fi
-}
-
-cmd_api() {
-  local path="${1:-/api/status}"
-  if [ -n "$TB_HOST" ] && ! curl -s -m 2 "http://localhost:$TB_PORT$path" >/dev/null 2>&1; then
-    remote "curl -s \"http://localhost:$TB_PORT$path\""   # no tunnel: curl on the remote
-  else
-    curl -s "http://localhost:$TB_PORT$path"
+    printf '%s\n' "$body"
   fi
 }
 
-# ---- tunnel workflow (runtime API via localhost:$TB_RUNTIME_PORT) ---------------
-cmd_rapi() {
-  local path="${1:-health}"; shift || true
-  curl -sS "http://localhost:$TB_RUNTIME_PORT/rapi/$path" "$@"
+cmd_remote() {
+  local cmd="$1"; shift || true
+  case "$cmd" in
+    install) rapi_call POST install ;;
+    up)      rapi_call POST up ;;
+    down)    rapi_call POST down ;;
+    restart) rapi_call POST restart ;;
+    refresh) rapi_call POST refresh ;;
+    status)  rapi_call GET status ;;
+    ps)      cmd_remote_ps ;;
+    logs)
+      local svc="" tail="200"
+      if [ "${1:-}" = "-f" ]; then
+        die "follow mode needs a local stack; the API returns a tail (logs [service] [lines])"
+      fi
+      if [ $# -gt 0 ]; then svc="$1"; fi
+      if [ $# -gt 1 ]; then tail="$2"; fi
+      rapi_call GET "logs?service=$svc&tail=$tail" ;;
+    test)
+      # -G moves --data-urlencode into the query string, so args with spaces survive
+      curl -sS -X POST -G "$RAPI/rapi/test" --data-urlencode "args=${1:-}"
+      echo ;;
+  esac
 }
 
+# ---- code transfer --------------------------------------------------------------
 cmd_push_api() {
-  log "pushing code (tar.gz over HTTP) to runtime API at localhost:$TB_RUNTIME_PORT/rapi/upload-tar"
+  log "pushing code (tar.gz over HTTP) to runtime API at $RAPI/rapi/upload-tar"
   local excl=(--exclude .git --exclude .venv --exclude .run --exclude __pycache__
               --exclude '*.pyc' --exclude .pytest_cache --exclude config/tb.env
               --exclude modules.d --exclude volumes)
   tar cz -C "$TB_HOME" "${excl[@]}" . \
     | curl -sS -X POST --data-binary @- -H 'Content-Type: application/gzip' \
-        "http://localhost:$TB_RUNTIME_PORT/rapi/upload-tar"
+        "$RAPI/rapi/upload-tar"
   echo
   if [ "${1:-}" != "--no-restart" ]; then
     log "restarting the stack on the runtime host"
-    curl -sS -X POST "http://localhost:$TB_RUNTIME_PORT/rapi/restart"
+    curl -sS -X POST "$RAPI/rapi/restart"
     echo
   fi
 }
 
+# ---- runtime API helpers --------------------------------------------------------
+cmd_rapi() {
+  local path="${1:-health}"; shift || true
+  curl -sS "$RAPI/rapi/$path" "$@"
+}
+
+cmd_api() {
+  local path="${1:-status}"; shift || true
+  case "$path" in
+    /*) ;;
+    *) path="/api/$path" ;;
+  esac
+  curl -sS "$TB_SIM_URL$path" "$@"
+}
+
 cmd_shot() {
-  local url="${1:-http://localhost:$TB_PORT/}"
+  local url="${1:-$TB_SIM_URL/}"
   local out="${2:-shot.png}"
-  curl -sS -G "http://localhost:$TB_RUNTIME_PORT/rapi/screenshot" \
+  curl -sS -G "$RAPI/rapi/screenshot" \
     --data-urlencode "url=$url" --data-urlencode "full=${3:-0}" -o "$out" \
     && log "screenshot saved to $out"
 }
 
-cmd_ratest() {
-  local args="${1:-}"
-  log "running tests on the remote host (via runtime API)..."
-  # -G moves --data-urlencode into the query string, so args with spaces survive
-  curl -sS -X POST -G "http://localhost:$TB_RUNTIME_PORT/rapi/test" \
-    --data-urlencode "args=${args}"
-  echo
-}
-
 # ---- controllers (pods) ---------------------------------------------------------
 cmd_controllers() {
-  curl -sS "http://localhost:$TB_RUNTIME_PORT/rapi/controllers"
-  echo
+  rapi_call GET controllers
 }
 
 cmd_ctl() {
@@ -363,14 +363,13 @@ cmd_ctl() {
     down|stop) action=down ;;
     *) die "usage: tbctl ctl <name> up|down" ;;
   esac
-  curl -sS -X POST "http://localhost:$TB_RUNTIME_PORT/rapi/controllers/$name/$action"
-  echo
+  rapi_call POST "controllers/$name/$action"
 }
 
 # ---- Home Assistant module ------------------------------------------------------
 cmd_ha() {
   local action="${1:-status}"; shift || true
-  local base="http://localhost:$TB_RUNTIME_PORT/rapi/ha"
+  local base="$RAPI/rapi/ha"
   case "$action" in
     status)   curl -sS "$base?reveal=1" ;;
     start)    curl -sS -X POST "$base/start" ;;
@@ -392,17 +391,17 @@ cmd_ha() {
 
 cmd_docs() {
   cat <<EOF
-Documentation endpoints (open in a browser through the tunnel):
-  simulator API   http://localhost:$TB_PORT/docs            (Swagger UI)
-                  http://localhost:$TB_PORT/api/openapi.json (OpenAPI 3.0)
-  scenario schema http://localhost:$TB_PORT/api/scenario/schema
-  component types http://localhost:$TB_PORT/api/component-types
-  runtime agent   http://localhost:$TB_RUNTIME_PORT/rapi/docs
-                  http://localhost:$TB_RUNTIME_PORT/rapi/openapi.json
+Documentation endpoints (open in a browser through your tunnel):
+  simulator API   $TB_SIM_URL/docs            (Swagger UI)
+                  $TB_SIM_URL/api/openapi.json (OpenAPI 3.0)
+  scenario schema $TB_SIM_URL/api/scenario/schema
+  component types $TB_SIM_URL/api/component-types
+  runtime agent   $RAPI/rapi/docs
+                  $RAPI/rapi/openapi.json
   guides (markdown)
-                  http://localhost:$TB_PORT/api/guides      (index, the how-to pages)
-                  http://localhost:$TB_PORT/api/guides/README.md
-  dashboard       http://localhost:$TB_PORT/
+                  $TB_SIM_URL/api/guides      (index, the how-to pages)
+                  $TB_SIM_URL/api/guides/README.md
+  dashboard       $TB_SIM_URL/
 Markdown docs in the repo: docs/README.md (index), docs/GETTING_STARTED.md,
 docs/SIMULATION.md, docs/SCENARIO.md, docs/CONTROLLERS.md, docs/HOME_ASSISTANT.md,
 docs/MODULES.md, docs/API.md
@@ -411,30 +410,28 @@ EOF
 
 cmd_help() {
   awk 'NR>1 && /^#/ {sub(/^# ?/, ""); print; next} NR>1 {exit}' "${BASH_SOURCE[0]}"
-  echo "config: $TB_HOME/config/tb.env   mode: $MODE   target: ${TB_HOST:-<local>}"
+  if [ "$REMOTE" = 1 ]; then
+    echo "config: $TB_HOME/config/tb.env   mode: remote   runtime API: $RAPI"
+  else
+    echo "config: $TB_HOME/config/tb.env   mode: $MODE (local, $TB_HOME)"
+  fi
 }
 
 # ---- dispatch -------------------------------------------------------------------
 cmd="${1:-help}"; shift || true
 case "$cmd" in
-  install|up|start|down|stop|restart|status|logs|ps|test|refresh)
-    if [ -n "$TB_HOST" ]; then
-      log "forwarding '$cmd' to $TB_HOST:$TB_REMOTE_HOME"
-      remote_sh "bin/tbctl $cmd $*"
-    else
-      "cmd_$cmd" "$@"
-    fi ;;
-  sync) cmd_sync ;;
-  deploy) cmd_deploy ;;
-  install-remote) cmd_install_remote ;;
-  tunnel) cmd_tunnel ;;
-  ssh) cmd_ssh "$@" ;;
-  api) cmd_api "$@" ;;
+  start) cmd=up ;;
+  stop)  cmd=down ;;
+  pods)  cmd=controllers ;;
+esac
+case "$cmd" in
+  install|up|down|restart|status|ps|logs|test|refresh)
+    if [ "$REMOTE" = 1 ]; then cmd_remote "$cmd" "$@"; else "cmd_$cmd" "$@"; fi ;;
   rapi) cmd_rapi "$@" ;;
+  api) cmd_api "$@" ;;
   push-api) cmd_push_api "$@" ;;
   shot) cmd_shot "$@" ;;
-  ratest) cmd_ratest "$@" ;;
-  controllers|pods) cmd_controllers ;;
+  controllers) cmd_controllers ;;
   ctl) cmd_ctl "$@" ;;
   ha) cmd_ha "$@" ;;
   docs) cmd_docs ;;

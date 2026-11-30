@@ -189,22 +189,22 @@ curl -s $RAPI/controllers | jq '.remote'    # alive while the heartbeat is < 120
 
 ## Everything `bin/tbctl` does, over the API
 
-`bin/tbctl` is a convenience wrapper: every operation is a `curl` call, and the two APIs
-are the only interface. The complete mapping:
+`bin/tbctl` is a convenience wrapper: every operation is one `curl` call, and the
+runtime API is the only interface (no ssh, no rsync, no shared filesystem — you
+create the tunnel). The complete mapping:
 
 | `bin/tbctl …` | API |
 |---|---|
 | `status` | `GET /rapi/status` (containers + live simulator) and `GET /api/status` |
 | `ps` | `GET /rapi/status` → `.stack.containers` |
 | `install` | `POST /rapi/install` (build images / create `.venv`) |
-| `up` | `POST /rapi/up` |
-| `down` | `POST /rapi/down` (keeps the agent; `?all=1` tears down everything) |
+| `up` `start` | `POST /rapi/up` |
+| `down` `stop` | `POST /rapi/down` (keeps the agent; `?all=1` tears down everything) |
 | `restart` | `POST /rapi/restart` |
-| `logs [svc]` | `GET /rapi/logs?service=…&tail=…` |
-| `test`, `ratest` | `POST /rapi/test?args=-q` (pytest inside the simulator container) |
+| `logs [svc] [n]` | `GET /rapi/logs?service=…&tail=…` |
+| `test [args]` | `POST /rapi/test?args=…` (pytest inside the simulator container) |
 | `refresh` | `POST /rapi/refresh` (git pull + restart; 409 without a git clone) |
-| `push-api`, `sync`, `deploy` | `POST /rapi/upload-tar` (+ `POST /rapi/restart`) |
-| `ssh <cmd>` | `POST /rapi/exec` `{"service":…,"cmd":…}` |
+| `push-api` | `POST /rapi/upload-tar` (+ `POST /rapi/restart`) |
 | `api <path>` | the simulator itself: `GET /api/<path>` |
 | `rapi <path>` | `GET /rapi/<path>` |
 | `shot <url> <out>` | `GET /rapi/screenshot?url=…&full=0` (PNG body) |
@@ -212,7 +212,11 @@ are the only interface. The complete mapping:
 | `ctl <name> up\|down` | `POST /rapi/controllers/<name>/up` · `/down` |
 | `ha status\|start\|onboard\|token\|scripts\|mcp\|run` | `GET /rapi/ha`, `POST /rapi/ha/start`, `/token`, `/onboard`, `GET /rapi/ha/scripts`, `POST /rapi/ha/scripts/<name>`, `GET /rapi/ha/mcp` |
 | `docs` | `GET /api/guides`, `GET /api/openapi.json`, `GET /rapi/openapi.json`, this file |
-| `tunnel`, `install-remote` | **not** API operations: they bootstrap *before* anything is running (`ssh -L`, `curl install.sh \| sh`) |
+
+Shell access to a container is **not** a tbctl command either: use
+`POST /rapi/exec` `{"service": …, "cmd": …}` (debug only, allowlisted commands).
+Installing the runtime in the first place and creating the tunnel are yours to do
+before any of this exists.
 
 Two details that only show up in practice:
 

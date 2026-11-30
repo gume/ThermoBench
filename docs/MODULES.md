@@ -141,7 +141,7 @@ TB_MODULES="mqtt ventilation"
 in `modules.d/` behaves exactly like one in `modules/`, so the module is enabled by its
 folder name in `TB_MODULES`.
 
-`modules.d/` is excluded from `push-api`/`sync`: the code on the runtime host comes from
+`modules.d/` is excluded from `push-api`: the code on the runtime host comes from
 those repositories, not from your dev folder. Volumes are excluded for the same reason.
 
 ## Refreshing from GitHub
@@ -150,8 +150,8 @@ Three paths, pick one:
 
 ```bash
 # 1. the runtime host is a git clone (install.sh does that): pull + rebuild + restart
-bin/tbctl refresh                 # over ssh, needs TB_HOST
-curl -X POST localhost:8091/rapi/refresh   # over the tunnel (same thing)
+bin/tbctl refresh                          # remote mode: POST /rapi/refresh
+curl -X POST localhost:8091/rapi/refresh   # the same thing without tbctl
 
 # 2. it is not a git clone (you installed with a tarball): push your working copy
 bin/tbctl push-api               # tar.gz -> POST /rapi/upload-tar + restart
@@ -161,8 +161,8 @@ bin/tbctl push-api --no-restart  # code is mounted, no reboot of the stack neede
 ```
 
 `POST /rapi/refresh` refuses with 409 when the service folder has no `.git`, and tells you
-to use `/rapi/upload-tar` instead. `bin/tbctl deploy` (rsync + restart) is the ssh
-alternative when the runtime API is not reachable.
+to use `/rapi/upload-tar` instead. Those two are the only ways code reaches the target:
+there is no rsync/scp path.
 
 ## Ports and volumes at a glance
 

@@ -4,12 +4,12 @@
 
 This walkthrough takes you from an empty headless host to a running simulation you
 control from your dev machine (browser included), using only the HTTP tunnel —
-no git and no scp required (both remain available as options).
+no git, no scp, no ssh access from the tools.
 
 You need:
 
-- a headless target host with **docker** installed and reachable from your dev
-  machine (you provide an IP and can make tunnels),
+- a headless target host with **docker** installed (you install the runtime there
+  yourself, once, and you provide an IP plus a tunnel to it),
 - this repo cloned on your dev machine (`git clone https://github.com/gume/ThermoBench.git`).
 
 All commands from the dev machine run inside the repo folder unless noted.
@@ -22,18 +22,19 @@ First check which ports are free on the target (its 8080, 8090, 1883, 8123, 8088
 8089, 8443 etc. may already be taken — the defaults below avoid them):
 
 ```bash
-ssh user@<target-ip> 'ss -tln'
+ss -tln                          # on the target, in whatever console you have there
 ```
 
-Then create a **dedicated folder** on the target, cd into it, and run the one-liner.
-The installer installs into the actual folder it runs from (it refuses to install
-into the user home root `~`):
+Then create a **dedicated folder** there, cd into it, and run the one-liner. The
+installer installs into the actual folder it runs from (it refuses to install into
+the user home root `~`):
 
 ```bash
-ssh user@<target-ip> 'mkdir -p /opt/thermobench && cd /opt/thermobench && curl -sL https://raw.githubusercontent.com/gume/ThermoBench/main/install.sh | sh'
+mkdir -p /opt/thermobench && cd /opt/thermobench
+curl -sL https://raw.githubusercontent.com/gume/ThermoBench/main/install.sh | sh
 ```
 
-(Use any folder you like, e.g. `/srv/thermobench`; if it is not writable without
+(Use any folder you like, e.g. `/srv/thermobench`. If it is not writable without
 root, prefix with `sudo`. To override explicitly: `TB_HOME=/some/folder curl ... | sh`.)
 
 What it does:
@@ -48,10 +49,11 @@ What it does:
 If the host has no docker, `tbctl` automatically falls back to a python virtualenv
 inside the same folder — still nothing installed on the host OS.
 
+> This is the only step that happens on the target with a shell. From then on the
+> runtime API is the whole interface — the tools never need ssh.
+
 > If a default port is taken on the target, set `TB_PORT` / `TB_RUNTIME_PORT` in
 > `<service-folder>/config/tb.env` and run `bin/tbctl restart` there.
-> Remember the folder: on your dev machine set `TB_REMOTE_HOME` to the same path in
-> `config/tb.env` (used by the ssh-based commands).
 
 ## 2. Connect: open the tunnel
 
@@ -59,13 +61,20 @@ inside the same folder — still nothing installed on the host OS.
 ssh -N -L 8081:localhost:8081 -L 8091:localhost:8091 user@<target-ip>
 ```
 
-(or your own tunnel to the given IP:ports). Keep it running in a terminal.
+You create this tunnel yourself; tbctl does not. The runtime API is
+unauthenticated, so keep the tunnel bound to localhost and never publish the agent
+port. Keep the tunnel running in a terminal, then point tbctl at it:
+
+```bash
+echo 'TB_RUNTIME_URL=http://localhost:8091' >> config/tb.env   # once, on the dev machine
+```
+
 Verify both endpoints through `localhost`:
 
 ```bash
 curl -s http://localhost:8091/rapi/health        # runtime agent
 curl -s http://localhost:8081/api/status         # simulator
-bin/tbctl rapi status                            # combined stack + simulator status
+bin/tbctl status                                 # combined stack + simulator status
 ```
 
 ## 3. Push your code to the runtime (no git needed)
@@ -77,16 +86,14 @@ bin/tbctl push-api
 This tars the repo (excluding `.git`, `.venv`, runtime state) and POSTs it over
 HTTP through the tunnel to `/rapi/upload-tar`, which extracts it into the service
 folder on the target, then restarts the stack. Watch the response:
-`{"files_written": 47, "ok": true}`.
+`{"files_written": 80, "ok": true}`.
 
-Alternatives (all optional):
+That is the only way code travels. The one alternative is git, if the target has a
+clone of its own:
 
 ```bash
-git push origin <branch>                        # then through the tunnel:
-curl -s -X POST http://localhost:8091/rapi/refresh   # git pull + restart on the target
-# or, with TB_HOST=user@ip and TB_REMOTE_HOME set in config/tb.env:
-bin/tbctl sync                                   # rsync over ssh
-bin/tbctl deploy                                 # sync + restart
+git push origin <branch>                            # then through the tunnel:
+curl -s -X POST http://localhost:8091/rapi/refresh  # git pull + restart on the target
 ```
 
 ## 4. Run the simulation
@@ -175,12 +182,12 @@ Tests are built into the simulator image and run inside the remote container —
 not on your dev machine:
 
 ```bash
-bin/tbctl ratest                 # POST /rapi/test  -> pytest in the simulator container
+bin/tbctl test                   # in remote mode: POST /rapi/test -> pytest in the container
 # extra pytest arguments are appended (they narrow, they do not replace the suite):
-bin/tbctl ratest "-q -k room_passive"
+bin/tbctl test "-q -k room_passive"
 ```
 
-Expected tail of the output: `174 passed`.
+Expected tail of the output: `180 passed`.
 
 After an update, `bin/api-smoke.sh` is the faster health check: 48 `curl` calls against
 both APIs (stack, scenario build + upload, simulation control, MQTT, controller pods,
