@@ -1,0 +1,10 @@
+{
+  "name": "heatpumpsn",
+  "service": "heatpumpsn",
+  "kind": "mqtt",
+  "description": "HeatpumpsN controller emulation: heater, three pump and the pulsed three-way mixer relays, driven over MQTT from the simulator's temperatures.",
+  "mqtt_prefix": "heatpumpsn/controller",
+  "source": "https://github.com/gume/HeatpumpsN",
+  "scenario": "scenarios/heatpumpsn_house.yaml",
+  "docs": "controllers/heatpumpsn/README.md"
+}

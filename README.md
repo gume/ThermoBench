@@ -51,19 +51,25 @@ containers; without docker, `bin/tbctl` uses a python virtualenv inside the fold
 │   ├── component.py           #   Component base, ports, controls/sensors/params, registry
 │   ├── scenario.py            #   scenario YAML loading + validation
 │   ├── api.py / server.py     #   REST API + dashboard server
+│   ├── openapi.py             #   self-description: OpenAPI spec + scenario schema
 │   ├── mqtt_bridge.py         #   optional MQTT publish/subscribe
+│   ├── mqtt_map.py            #   scenario `mqtt:` mapping (external controller topics)
 │   ├── cli.py                 #   headless runner
 │   ├── components/            #   boiler, pump, mixer, radiator, floor, ac, room
 │   └── static/                #   web dashboard (index.html, app.js, style.css)
 ├── runtime/                   # L0 runtime agent (management/debug API, /rapi/*)
+├── controllers/               # controller pods (external brains), optional
+│   └── heatpumpsn/            #   ESP32 firmware emulation over MQTT
 ├── modules/                   # optional containers, enabled selectively via profiles
 │   ├── mqtt/                  #   eclipse-mosquitto broker
 │   ├── control/               #   demo thermostat driving the boiler via REST
 │   ├── homeassistant/         #   Home Assistant
 │   └── screenshot/            #   headless-chromium screenshot service
-├── scenarios/demo_house.yaml  # demo two-room house
+├── scenarios/
+│   ├── demo_house.yaml        #   two-room demo, all controls on the dashboard
+│   └── heatpumpsn_house.yaml  #   three circuits driven by the HeatpumpsN pod
 ├── tests/                     # pytest suite (runs on the remote host, see below)
-└── docs/GETTING_STARTED.md    # install remote runtime, connect, run features
+└── docs/                      # GETTING_STARTED, SCENARIO, CONTROLLERS, API
 ```
 
 ## Quick start (local, dev machine)
@@ -127,15 +133,19 @@ Code transfer to the remote (pick one; none of them install anything on either h
   real seconds, advancing `dt` sim-seconds; time scale = `dt/tick_interval`).
   Stop with `POST /api/sim/stop`. `POST /api/sim/restart` reloads the scenario file
   and resets state. `POST /api/sim/step {"steps": N, "dt": S}` advances manually.
-- REST API (prefix `/api`): `status`, `sim/start|stop|restart|step`, `scenario`,
+- REST API (prefix `/api`): `status`, `sim/start|stop|restart|step`, `scenario` (GET, and
+  POST to upload+activate a YAML/JSON document), `scenario/schema`, `component-types`,
   `connections`, `components`, `components/<id>` (+ `/sensors`, `/controls`,
   `/controls/<name>` POST, `/params`, `/params/<name>` GET/POST/PUT), `controls`
   (bulk POST), `sensors` (flat), `state`, `history`, `diagram` (layout JSON),
-  `diagram.svg` (scenario schematic with live values).
+  `diagram.svg` (scenario schematic with live values), `openapi.json`, and the Swagger
+  UI on `/docs`.
 - MQTT (optional, `--mqtt-host` / enabled by the `mqtt` module):
   publish `{prefix}/{sim}/sensors/{comp}/{sensor}` + `{prefix}/{sim}/time`;
   subscribe `{prefix}/{sim}/control/{comp}/{ctrl}/set`, `.../param/{comp}/{p}/set`,
   `{prefix}/{sim}/sim/{start|stop|restart|step}`.
+  A scenario's `mqtt:` section maps an external controller's own topics onto its
+  controls and sensors ([docs/SCENARIO.md](docs/SCENARIO.md)).
 
 ### Scenario format
 
@@ -219,9 +229,68 @@ folder (path traversal is rejected with 403).
 | `POST /rapi/upload?path=` | write one file (raw body) |
 | `POST /rapi/upload-tar` | extract a tar/tar.gz of the code into the service folder (used by `tbctl push-api`) |
 | `GET /rapi/screenshot?url=&full=1` | screenshot of a page (needs the `screenshot` module); PNG also saved under `volumes/shots/` |
+| `GET /rapi/controllers` | controller pods (local containers + registered remote ones) |
+| `POST /rapi/controllers/<name>/up` `·` `/down` | start/stop one controller container |
+| `POST /rapi/controllers/register` | register/heartbeat an external controller (TTL 120 s) |
+| `POST /rapi/controllers/<name>/unregister` | drop it from the registry |
+| `GET /rapi/openapi.json` `·` `GET /rapi/docs` | this API as OpenAPI 3.0 / Swagger UI |
 
 Dev-side shortcuts (through the tunnel): `bin/tbctl rapi <path>`,
-`bin/tbctl push-api`, `bin/tbctl shot <url> <out.png>`, `bin/tbctl ratest`.
+`bin/tbctl push-api`, `bin/tbctl shot <url> <out.png>`, `bin/tbctl ratest`,
+`bin/tbctl controllers`, `bin/tbctl ctl <name> up|down`, `bin/tbctl docs`.
+
+## Documentation
+
+| document | content |
+|---|---|
+| [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | install the runtime on a headless host, tunnel in, run the first simulation |
+| [docs/SCENARIO.md](docs/SCENARIO.md) | scenario file reference: components, ports, parameters, the `mqtt:` mapping, examples |
+| [docs/CONTROLLERS.md](docs/CONTROLLERS.md) | controller pods: lifecycle, local vs remote, writing your own, the HeatpumpsN pod |
+| [docs/API.md](docs/API.md) | the REST API as a workflow: build a scenario, upload, run, drive it |
+
+The API documents itself, always in sync with the running build:
+
+| endpoint | content |
+|---|---|
+| `GET /docs` (`/api/docs`) | Swagger UI for the simulator API |
+| `GET /api/openapi.json` | OpenAPI 3.0 document, quick start included |
+| `GET /api/component-types` | every component type with controls, sensors, params, ports |
+| `GET /api/scenario/schema` | JSON Schema for scenario files (+ the same type catalogue) |
+| `GET /rapi/docs`, `/rapi/openapi.json` | the same for the runtime agent |
+
+`bin/tbctl docs` prints all of these URLs for the current tunnel ports.
+
+## Controllers (pods)
+
+A **controller** is an external brain that drives the plant through the simulator's
+controls and sensors — it may run as a container next to the simulator or anywhere
+else that can reach the same MQTT broker or REST API. Controllers may come and go,
+and there can be several at once.
+
+```bash
+bin/tbctl controllers                  # list pods: local containers + registered remotes
+bin/tbctl ctl heatpumpsn up            # start the pod (compose profile "controllers")
+bin/tbctl ctl heatpumpsn down
+```
+
+The first pod is **HeatpumpsN** ([controllers/heatpumpsn](controllers/heatpumpsn)), an
+emulation of the ESP32 firmware of the same name: it reads three temperatures, drives
+the heater relay, three pump relays and the pulsed open/close motor of a three-way
+mixer, and speaks the firmware's MQTT contract unchanged
+(`heatpumpsn/controller/state/...`, `.../cmd/...`). The demo scenario
+[scenarios/heatpumpsn_house.yaml](scenarios/heatpumpsn_house.yaml) has three circuits —
+two radiator loops and a floor loop where the mixer sits **before** the pump:
+
+```bash
+# on the runtime host, with modules "mqtt controllers" enabled:
+TB_MODULES="mqtt controllers" bin/tbctl install && bin/tbctl up
+# switch the simulator to the controller-driven scenario
+curl -s -X POST "http://localhost:8081/api/scenario?run=1&save=1" \
+     -H 'Content-Type: text/yaml' --data-binary @scenarios/heatpumpsn_house.yaml
+```
+
+Details, the full topic table and the list of emulated firmware rules:
+[docs/CONTROLLERS.md](docs/CONTROLLERS.md).
 
 ## Modules (selective containers)
 

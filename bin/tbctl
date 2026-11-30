@@ -35,6 +35,9 @@
 #   shot <url> <out.png>         screenshot of a page via the runtime API
 #   ratest [pytest-args]         run the test suite ON THE REMOTE HOST
 #                                (POST /rapi/test, inside the simulator container)
+#   controllers | pods           list controller pods (local + registered remote)
+#   ctl <name> up|down           start/stop one controller container
+#   docs                         URLs of the API documentation (Swagger UI)
 #
 # Ports: defaults are TB_PORT=8081 and TB_RUNTIME_PORT=8091 (8080/8090 are often
 # taken on target hosts). Check free ports on the target with: ssh <host> 'ss -tln'
@@ -331,6 +334,39 @@ cmd_ratest() {
   echo
 }
 
+# ---- controllers (pods) ---------------------------------------------------------
+cmd_controllers() {
+  curl -sS "http://localhost:$TB_RUNTIME_PORT/rapi/controllers"
+  echo
+}
+
+cmd_ctl() {
+  local name="${1:-}" action="${2:-}"
+  [ -n "$name" ] || die "usage: tbctl ctl <name> up|down"
+  case "$action" in
+    up|start) action=up ;;
+    down|stop) action=down ;;
+    *) die "usage: tbctl ctl <name> up|down" ;;
+  esac
+  curl -sS -X POST "http://localhost:$TB_RUNTIME_PORT/rapi/controllers/$name/$action"
+  echo
+}
+
+cmd_docs() {
+  cat <<EOF
+Documentation endpoints (open in a browser through the tunnel):
+  simulator API   http://localhost:$TB_PORT/docs            (Swagger UI)
+                  http://localhost:$TB_PORT/api/openapi.json (OpenAPI 3.0)
+  scenario schema http://localhost:$TB_PORT/api/scenario/schema
+  component types http://localhost:$TB_PORT/api/component-types
+  runtime agent   http://localhost:$TB_RUNTIME_PORT/rapi/docs
+                  http://localhost:$TB_RUNTIME_PORT/rapi/openapi.json
+  dashboard       http://localhost:$TB_PORT/
+Markdown docs in the repo: README.md, docs/GETTING_STARTED.md, docs/SCENARIO.md,
+docs/CONTROLLERS.md, docs/API.md
+EOF
+}
+
 cmd_help() {
   awk 'NR>1 && /^#/ {sub(/^# ?/, ""); print; next} NR>1 {exit}' "${BASH_SOURCE[0]}"
   echo "config: $TB_HOME/config/tb.env   mode: $MODE   target: ${TB_HOST:-<local>}"
@@ -356,6 +392,9 @@ case "$cmd" in
   push-api) cmd_push_api "$@" ;;
   shot) cmd_shot "$@" ;;
   ratest) cmd_ratest "$@" ;;
+  controllers|pods) cmd_controllers ;;
+  ctl) cmd_ctl "$@" ;;
+  docs) cmd_docs ;;
   help|--help|-h) cmd_help ;;
   *) die "unknown command '$cmd' (try: bin/tbctl help)" ;;
 esac

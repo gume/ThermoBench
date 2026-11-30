@@ -16,8 +16,13 @@ and inspect the running environment through a tunnel (localhost:xxxx):
   POST /rapi/upload?path=               write one file (raw body)
   POST /rapi/upload-tar                 extract a tar/tar.gz of the code into the
                                         service folder (code push over plain HTTP)
-  GET  /rapi/screenshot?url=&full=1     dashboard screenshot via the screenshot
+  POST /rapi/screenshot?url=&full=1     dashboard screenshot via the screenshot
                                         module (profile "screenshot")
+  GET  /rapi/controllers                local controller pods + remote registry
+  POST /rapi/controllers/<name>/up|down start/stop a local controller container
+  POST /rapi/controllers/register       register an external controller (heartbeat)
+  POST /rapi/controllers/<n>/unregister drop one from the registry
+  GET  /rapi/openapi.json | /rapi/docs  this API, machine-readable / Swagger UI
 
 Safety: every file path is resolved and confined to TB_HOME (the service
 folder). Nothing outside it is read or written. Docker is driven through the
@@ -55,6 +60,187 @@ def _detect_mode() -> str:
         except Exception:
             pass
     return "venv"
+
+
+def swagger_page(spec_url: str, title: str) -> str:
+    """Swagger UI page for the runtime API (assets from CDN, spec served locally)."""
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css">
+<style>body{{margin:0;background:#14181d}}</style></head>
+<body><div id="swagger-ui"></div>
+<script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+<script>
+if (window.SwaggerUIBundle) {{
+  SwaggerUIBundle({{url: '{spec_url}', dom_id: '#swagger-ui', deepLinking: true}});
+}} else {{
+  document.body.innerHTML = '<p style="color:#d7dee6;font:14px system-ui;padding:24px">'
+    + 'Swagger UI is unavailable offline. Raw spec: '
+    + '<a style="color:#7fb2e5" href="{spec_url}">{spec_url}</a></p>';
+}}
+</script></body></html>
+"""
+
+
+AGENT_DESCRIPTION = """
+# ThermoBench runtime agent (L0)
+
+Management and debug API for the headless host that runs the simulator. The dev machine
+reaches it through a tunnel (`ssh -L 8091:localhost:8091 <host>`), so `localhost:8091`
+is enough.
+
+What it does:
+
+* **stack** — up/down/restart the docker compose project, tail logs, run a command in a
+  container, run the test suite inside the simulator container.
+* **code** — push files and tarballs into the service folder (plain HTTP, no git
+  required), list and read files, download logs or artifacts.
+* **controllers** — list, start and stop controller pods, and keep a registry of
+  external controllers that heartbeat in from anywhere.
+* **self-description** — this OpenAPI document and `/rapi/docs`.
+
+Every path is confined to the service folder; nothing outside it is read or written.
+""".strip()
+
+
+def agent_spec(tb_home, mode: str) -> dict:
+    """OpenAPI 3.0 description of the runtime agent API."""
+
+    def o(desc, schema=None):
+        return {"description": desc,
+                "content": {"application/json": {"schema": schema or {"type": "object"}}}}
+
+    def e(desc="error"):
+        return {"description": desc,
+                "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+
+    def q(name, desc, required=False, type_="string"):
+        return {"name": name, "in": "query", "required": required, "description": desc,
+                "schema": {"type": type_}}
+
+    def p(name, desc="path parameter"):
+        return {"name": name, "in": "path", "required": True, "description": desc,
+                "schema": {"type": "string"}}
+
+    return {
+        "openapi": "3.0.3",
+        "info": {"title": "ThermoBench runtime agent API", "version": "1.0.0",
+                 "description": AGENT_DESCRIPTION},
+        "servers": [{"url": "/", "description": f"this agent (mode: {mode})"}],
+        "tags": [{"name": "stack", "description": "Containers: status, logs, lifecycle"},
+                 {"name": "code", "description": "Code transfer and file access"},
+                 {"name": "controllers", "description": "Controller pods and the remote registry"},
+                 {"name": "debug", "description": "Tests, commands, screenshots"}],
+        "paths": {
+            "/rapi/health": {"get": {"tags": ["stack"], "summary": "Agent info",
+                                    "responses": {"200": o("mode, service folder, modules")}}},
+            "/rapi/status": {"get": {"tags": ["stack"], "summary": "Stack containers + simulator status",
+                                     "responses": {"200": o("containers and simulator snapshot")}}},
+            "/rapi/logs": {"get": {"tags": ["stack"], "summary": "Container or process logs",
+                                   "parameters": [q("service", "compose service name; empty = all"),
+                                                  q("tail", "lines (1..5000, default 200)")],
+                                   "responses": {"200": o("log text")}}},
+            "/rapi/up": {"post": {"tags": ["stack"], "summary": "Bring the stack up",
+                                  "responses": {"200": o("compose output")}}},
+            "/rapi/down": {"post": {"tags": ["stack"], "summary": "Stop the stack (keeps this agent)",
+                                    "parameters": [q("all", "1 = tear down everything including the agent")],
+                                    "responses": {"200": o("stopped services")}}},
+            "/rapi/restart": {"post": {"tags": ["stack"], "summary": "Recreate stack services (excludes the agent)",
+                                       "responses": {"200": o("recreated services")}}},
+            "/rapi/refresh": {"post": {"tags": ["stack", "code"],
+                                       "summary": "git pull (optional) + restart",
+                                       "responses": {"200": o("git output and restart result"),
+                                                     "409": e("no git clone in the service folder")}}},
+            "/rapi/exec": {"post": {"tags": ["debug"], "summary": "Run a shell command in a container",
+                                    "requestBody": {"required": True, "content": {"application/json": {
+                                        "schema": {"type": "object",
+                                                   "properties": {"service": {"type": "string",
+                                                                              "default": "simulator"},
+                                                                  "cmd": {"type": "string"}},
+                                                   "required": ["cmd"]}}}},
+                                    "responses": {"200": o("returncode, stdout, stderr")}}},
+            "/rapi/test": {"post": {"tags": ["debug"],
+                                    "summary": "Run the pytest suite on this host (inside the simulator container)",
+                                    "parameters": [q("args", "extra pytest arguments, default '-q'")],
+                                    "responses": {"200": o("test output")}}},
+            "/rapi/screenshot": {"get": {"tags": ["debug"], "summary": "Dashboard screenshot (screenshot module)",
+                                         "parameters": [q("url", "page to capture"),
+                                                        q("full", "1 = full page")],
+                                         "responses": {"200": {"description": "PNG",
+                                                               "content": {"image/png": {
+                                                                   "schema": {"type": "string",
+                                                                              "format": "binary"}}}}}}},
+            "/rapi/files": {"get": {"tags": ["code"], "summary": "List a folder in the service folder",
+                                    "parameters": [q("path", "relative folder path")],
+                                    "responses": {"200": o("entries"), "404": e("not found")}}},
+            "/rapi/file": {"get": {"tags": ["code"], "summary": "Read or download one file",
+                                   "parameters": [q("path", "relative file path"),
+                                                  q("download", "1 = attachment")],
+                                   "responses": {"200": {"description": "file content"}}}},
+            "/rapi/upload": {"post": {"tags": ["code"], "summary": "Write one file (raw body)",
+                                      "parameters": [q("path", "relative target path", True)],
+                                      "requestBody": {"required": True, "content": {
+                                          "application/octet-stream": {"schema": {"type": "string",
+                                                                                  "format": "binary"}}}},
+                                      "responses": {"200": o("bytes written")}}},
+            "/rapi/upload-tar": {"post": {"tags": ["code"],
+                                          "summary": "Extract a tar/tar.gz of the code into the service folder",
+                                          "requestBody": {"required": True, "content": {
+                                              "application/octet-stream": {"schema": {"type": "string",
+                                                                                      "format": "binary"}}}},
+                                          "responses": {"200": o("extracted files")}}},
+            "/rapi/controllers": {"get": {"tags": ["controllers"],
+                                          "summary": "Local controller pods and the remote registry",
+                                          "description": "Local entries come from "
+                                                         "`controllers/<name>/controller.json` plus the "
+                                                         "container state; remote entries are registered "
+                                                         "at runtime and kept while their heartbeat is fresh "
+                                                         "(ttl_s).",
+                                          "responses": {"200": o("controllers")}}},
+            "/rapi/controllers/register": {"post": {
+                "tags": ["controllers"],
+                "summary": "Register an external controller / send a heartbeat",
+                "description": "Call again within `ttl_s` (default 120 s) to stay listed. Replaces the "
+                               "fields sent.",
+                "requestBody": {"required": True, "content": {"application/json": {
+                    "schema": {"type": "object", "required": ["name"],
+                               "properties": {"name": {"type": "string"},
+                                              "url": {"type": "string"},
+                                              "kind": {"type": "string", "enum": ["mqtt", "rest"]},
+                                              "description": {"type": "string"},
+                                              "scenario": {"type": "string"},
+                                              "mqtt_prefix": {"type": "string"}}},
+                    "example": {"name": "heatpumpsn-remote", "kind": "mqtt",
+                                "url": "http://192.168.1.20:8080",
+                                "mqtt_prefix": "heatpumpsn/controller"}}}},
+                "responses": {"200": o("registered"), "400": e("invalid name")}}},
+            "/rapi/controllers/{name}/unregister": {"post": {
+                "tags": ["controllers"], "summary": "Remove a controller from the registry",
+                "parameters": [p("name")],
+                "responses": {"200": o("removed or not present")}}},
+            "/rapi/controllers/{name}/up": {"post": {
+                "tags": ["controllers"], "summary": "Start a local controller container",
+                "parameters": [p("name")],
+                "responses": {"200": o("compose output"), "404": e("unknown controller"),
+                              "501": e("agent has no docker access")}}},
+            "/rapi/controllers/{name}/down": {"post": {
+                "tags": ["controllers"], "summary": "Stop a local controller container",
+                "parameters": [p("name")],
+                "responses": {"200": o("compose output"), "404": e("unknown controller"),
+                              "501": e("agent has no docker access")}}},
+            "/rapi/openapi.json": {"get": {"tags": ["debug"], "summary": "This document",
+                                           "responses": {"200": o("OpenAPI 3.0")}}},
+            "/rapi/docs": {"get": {"tags": ["debug"], "summary": "Swagger UI",
+                                   "responses": {"200": {"description": "HTML"}}}},
+        },
+        "components": {"schemas": {
+            "Error": {"type": "object",
+                      "properties": {"ok": {"type": "boolean"}, "error": {"type": "string"}}},
+        }},
+        "x-service-folder": str(tb_home),
+    }
 
 
 def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
@@ -342,6 +528,164 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
             return err(f"git pull failed: {r.stderr[-1000:]}", 500)
         return jsonify({"ok": True, "git": (r.stdout + r.stderr)[-2000:],
                         "restart": restart().get_json()})
+
+    # ---- controllers (pods) ------------------------------------------------------
+    # A controller is an external brain that drives the plant through the
+    # simulator's controls and sensors. Two kinds are tracked:
+    #   local  - a folder under controllers/<name>/ with controller.json metadata,
+    #            optionally a compose service in the "controllers" profile
+    #   remote - registered at runtime (POST /rapi/controllers/register) and kept
+    #            alive by a heartbeat; they run anywhere and reach the simulator
+    #            over MQTT or REST.
+    CONTROLLERS_DIR = TB_HOME / "controllers"
+    REGISTRY_PATH = TB_HOME / "state" / "controllers.json"
+    HEARTBEAT_TTL_S = 120.0
+
+    def load_registry() -> dict:
+        try:
+            data = json.loads(REGISTRY_PATH.read_text())
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def save_registry(data: dict) -> None:
+        REGISTRY_PATH.parent.mkdir(parents=True, exist_ok=True)
+        REGISTRY_PATH.write_text(json.dumps(data, indent=2, sort_keys=True))
+
+    def local_controllers() -> list:
+        out = []
+        if not CONTROLLERS_DIR.is_dir():
+            return out
+        for meta_file in sorted(CONTROLLERS_DIR.glob("*/controller.json")):
+            try:
+                meta = json.loads(meta_file.read_text())
+            except (OSError, ValueError):
+                meta = {}
+            meta.setdefault("name", meta_file.parent.name)
+            meta.setdefault("kind", "rest")
+            meta.setdefault("service", meta["name"])
+            meta.setdefault("profile", "controllers")
+            meta["directory"] = meta_file.parent.name
+            meta["source"] = "local"
+            out.append(meta)
+        return out
+
+    def container_states() -> dict:
+        """service name -> {"state": ..., "status": ...} from docker compose ps."""
+        if app.config["MODE"] != "docker":
+            return {}
+        r = dc("ps", "--format", "json", timeout=60)
+        out = {}
+        for line in (r.stdout or "").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            service = entry.get("Service") or entry.get("Name")
+            if not service:
+                continue
+            out[service] = {"state": entry.get("State", ""), "status": entry.get("Status", ""),
+                            "name": entry.get("Name", ""), "image": entry.get("Image", "")}
+        return out
+
+    def controller_list() -> dict:
+        states = container_states()
+        local = []
+        for meta in local_controllers():
+            entry = dict(meta)
+            info = states.get(meta["service"])
+            entry["running"] = bool(info and info["state"].lower() == "running")
+            entry["status"] = info["status"] if info else ("unknown" if app.config["MODE"] != "docker"
+                                                           else "stopped")
+            local.append(entry)
+        now = time.time()
+        remote = []
+        fresh = {}
+        for name, entry in load_registry().items():
+            last = float(entry.get("last_seen", 0) or 0)
+            age = now - last
+            item = dict(entry)
+            item["name"] = name
+            item["age_s"] = round(age, 1)
+            item["alive"] = age <= HEARTBEAT_TTL_S
+            item["source"] = "remote"
+            remote.append(item)
+            if item["alive"]:
+                fresh[name] = entry
+        if len(fresh) != len(load_registry()):
+            save_registry(fresh)  # drop entries whose heartbeat stopped
+        return {"ok": True, "mode": app.config["MODE"],
+                "ttl_s": HEARTBEAT_TTL_S, "local": local,
+                "remote": sorted(remote, key=lambda e: e["name"])}
+
+    @app.get("/rapi/controllers")
+    def controllers_list():
+        return jsonify(controller_list())
+
+    @app.post("/rapi/controllers/register")
+    def controllers_register():
+        """Register an external controller (heartbeat)."""
+        body = request.get_json(silent=True) or {}
+        name = str(body.get("name", "")).strip()
+        if not name:
+            return err("body must contain 'name'")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", name):
+            return err("name may only contain letters, digits, '_', '.' and '-'")
+        registry = load_registry()
+        entry = registry.get(name, {})
+        entry.update({k: v for k, v in body.items() if k != "name"})
+        entry["last_seen"] = time.time()
+        entry.setdefault("url", "")
+        entry.setdefault("kind", "rest")
+        registry[name] = entry
+        save_registry(registry)
+        return jsonify({"ok": True, "name": name, "ttl_s": HEARTBEAT_TTL_S})
+
+    @app.post("/rapi/controllers/<name>/unregister")
+    def controllers_unregister(name):
+        registry = load_registry()
+        removed = registry.pop(name, None) is not None
+        save_registry(registry)
+        return jsonify({"ok": True, "removed": removed, "name": name})
+
+    def controller_action(name: str, action: str):
+        meta = next((m for m in local_controllers() if m["name"] == name), None)
+        if meta is None:
+            return err(f"no local controller named '{name}' "
+                       f"(known: {[m['name'] for m in local_controllers()]})", 404)
+        if app.config["MODE"] != "docker":
+            return err("controller containers are managed by docker; this agent runs "
+                       "without docker access", 501)
+        profile = str(meta.get("profile") or "controllers")
+        service = str(meta.get("service") or name)
+        if action == "up":
+            r = dc("--profile", profile, "up", "-d", "--no-deps", service, timeout=300)
+        else:
+            r = dc("stop", service, timeout=120)
+        return jsonify({"ok": r.returncode == 0, "controller": name, "action": action,
+                        "service": service,
+                        "output": (r.stdout + r.stderr)[-4000:]})
+
+    @app.post("/rapi/controllers/<name>/up")
+    def controllers_up(name):
+        return controller_action(name, "up")
+
+    @app.post("/rapi/controllers/<name>/down")
+    def controllers_down(name):
+        return controller_action(name, "down")
+
+    # ---- agent self-description ---------------------------------------------------
+    @app.get("/rapi/openapi.json")
+    def openapi_json():
+        return jsonify(agent_spec(TB_HOME, app.config["MODE"]))
+
+    @app.get("/rapi/docs")
+    def docs():
+        return Response(swagger_page("/rapi/openapi.json", "ThermoBench runtime API"),
+                        mimetype="text/html")
 
     @app.post("/rapi/exec")
     def exec_cmd():

@@ -1,0 +1,229 @@
+# Controllers (pods)
+
+The simulator only models the plant. The **brains** that drive it are separate: a
+controller reads sensors, decides, and writes controls. In ThermoBench those are called
+**controllers** (containers or processes; internally "pods").
+
+They are deliberately loosely coupled:
+
+| | |
+|---|---|
+| **may come and go** | start and stop one without touching the simulator; the plant keeps running with whatever control values were last written |
+| **there can be several** | e.g. a heating controller and a ventilation controller on the same scenario |
+| **local or remote** | a container in this compose project, or a process on another machine that reaches the same MQTT broker or REST API |
+| **transport agnostic** | MQTT (recommended for control loops) or REST (fine for slow setpoints) |
+
+Two pieces make that work:
+
+1. **The control contract of the scenario** — every component exposes controls and
+   sensors (`GET /api/components/<id>`), so a controller can be written against the
+   plant description rather than the plant code.
+2. **The scenario `mqtt:` mapping** — it translates between the simulator's generic
+   topics and the controller's own topic contract, so the controller speaks what its
+   firmware always spoke ([SCENARIO.md](SCENARIO.md#mqtt--mapping-an-external-controllers-topics)).
+
+## Lifecycle
+
+```bash
+bin/tbctl controllers                  # local pods + remote registry, with state
+bin/tbctl ctl heatpumpsn up            # docker compose --profile controllers up -d
+bin/tbctl ctl heatpumpsn down          # docker compose stop heatpumpsn
+```
+
+Under the hood:
+
+| endpoint | effect |
+|---|---|
+| `GET /rapi/controllers` | local entries from `controllers/<name>/controller.json` + container state, plus the remote registry |
+| `POST /rapi/controllers/<name>/up` | `docker compose --profile <profile> up -d --no-deps <service>` |
+| `POST /rapi/controllers/<name>/down` | `docker compose stop <service>` |
+| `POST /rapi/controllers/register` | add/refresh an external controller (heartbeat, TTL 120 s) |
+| `POST /rapi/controllers/<name>/unregister` | remove it from the registry |
+
+Local pods live in `controllers/<name>/`:
+
+```
+controllers/heatpumpsn/
+  controller.json     # name, service, kind, description, mqtt_prefix, docs
+  controller.py       # the controller
+  Dockerfile
+```
+
+`controller.json` is what `/rapi/controllers` lists and what `tbctl ctl` acts on:
+
+```json
+{"name": "heatpumpsn", "service": "heatpumpsn", "kind": "mqtt",
+ "description": "heater, pump and mixer relays over MQTT",
+ "mqtt_prefix": "heatpumpsn/controller",
+ "scenario": "scenarios/heatpumpsn_house.yaml"}
+```
+
+The compose service sits behind the `controllers` profile, so it is not started with
+the simulator; enable the module list `TB_MODULES="mqtt controllers"` on the runtime host
+if you want `tbctl up` to bring pods along.
+
+## A controller that runs elsewhere
+
+Any machine that can reach the broker (or the API) can host a controller:
+
+```bash
+# on the controller host: speak MQTT, or REST against localhost:8081 through your tunnel
+# register it so the stack knows it is there, and refresh the heartbeat every minute
+curl -s -X POST http://localhost:8091/rapi/controllers/register \
+     -H 'Content-Type: application/json' \
+     -d '{"name": "heatpumpsn-remote", "kind": "mqtt",
+          "url": "http://10.0.0.20:8080", "mqtt_prefix": "heatpumpsn/controller"}'
+```
+
+Entries disappear from `/rapi/controllers` once their heartbeat is older than 120 s; no
+cleanup job is needed and a controller can leave and come back freely.
+
+## Writing a controller
+
+Minimal REST controller — poll one sensor, write one control:
+
+```python
+import time, urllib.request, json
+
+API = "http://localhost:8081/api"
+
+def get(path):
+    with urllib.request.urlopen(API + path, timeout=5) as r:
+        return json.load(r)
+
+def post(path, body):
+    req = urllib.request.Request(API + path, data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return json.load(r)
+
+while True:
+    room = get("/components/bathroom/sensors")["sensors"]["temperature"]
+    post("/components/boiler1/controls/on", {"value": room < 21.5})
+    time.sleep(10)
+```
+
+Rules of thumb:
+
+* use MQTT for anything faster than a few seconds — REST polling at 1 Hz over a tunnel
+  is wasteful, MQTT is push;
+* write *controls* (`on`, `setpoint`, `pulse_open`), never *params*: params are tuning,
+  not a contract, and they are not mapped over MQTT by the scenario;
+* momentary controls (the mixer's pulses) are meant to be held true while the actuator
+  should move and false otherwise; over REST `duration` auto-releases them;
+* re-read the sensor topic / endpoint after a scenario switch — component ids come from
+  the scenario.
+
+## HeatpumpsN
+
+`controllers/heatpumpsn` emulates the ESP32 firmware in `~/Work/HeatpumpsN`
+([github.com/gume/HeatpumpsN](https://github.com/gume/HeatpumpsN)). The point is to run
+the real control logic against the simulated plant: same MQTT contract, same rules,
+mocked hardware.
+
+### What it controls
+
+| output | topic (retained) | meaning |
+|---|---|---|
+| heater relay | `state/heater_physical` | boiler on/off |
+| pump rad1 | `state/pump_1_physical` | radiator loop 1 |
+| pump rad2 | `state/pump_2_physical` | radiator loop 2 |
+| pump floor | `state/floor_pump_physical` | floor loop |
+| mixer motor | `state/mixer_open` / `state/mixer_close` | pulsed open/close (*extension topic*, see below) |
+| position | `state/mixer_position` | dead-reckoned opening in % |
+
+Inputs (in the real device: three DS18B20 probes; here MQTT):
+
+| input | topic | meaning |
+|---|---|---|
+| before the mixer | `sim/temp_boiler` | boiler flow temperature |
+| after the mixer | `sim/temp_mix` | mixed floor forward temperature |
+| floor return | `sim/temp_return` | floor loop return |
+
+Commands from Home Assistant (unchanged from the firmware):
+
+| topic | payload |
+|---|---|
+| `cmd/heating_loop_1`, `cmd/heating_loop_2`, `cmd/floor_heating` | `ON`/`OFF`/`1`/`0`/`true`/`false`, repeated as keep-alive |
+| `cmd/floor_setpoint` | 15…50 °C, snapped to 0.5 K |
+
+Plus the firmware's read-only state topics (`state/heating_loop_*`,
+`state/floor_heating`, `state/temp_*`, `state/floor_setpoint`,
+`state/system_error_code`, `state/mixer_pos_age`, `state/integrator`, `state/flush_state`,
+`state/divergence`, `status` = `online`/`offline` via LWT).
+
+### Emulated logic
+
+Ported 1:1 from `firmware/src/l1_safety.cpp` and `l2_control.cpp`:
+
+| rule | behaviour |
+|---|---|
+| demand keep-alive | a repeated ON refreshes the demand; unrefreshed for 600 s → demand dropped (error 1101), raw intent kept so the next ON re-arms instantly |
+| pump after-run | a circuit whose demand ends keeps its pump for 300 s; the heater never follows the after-run |
+| warm-up flush | floor demand starting on an idle pump → 30 s flush with the mixer capped at 20 % |
+| delta-T collapse | forward at setpoint, ΔT < 2 K for 60 s → floor paused 900 s |
+| long pause | heater requested but no pump running for 600 s → heater off |
+| soft overshoot | forward ≥ setpoint + 3 K → latch, mixer to 40 %; recover at setpoint − 1 K |
+| mixer loop | feedforward `(sp − 6.75 + rad_coupling·rad − 0.87·ret) / (0.47·boiler − 0.87·ret)` + PI (`kp 0.5`, `ki 0.02`, integrator clamped ±0.35, decayed ×0.98 while gated) on the 120 s-predicted forward temperature |
+| deadband hold | error within 2 K → hold the current position instead of chasing the model |
+| rate limit | target moves at most 10 % per tick; opening clamped to [40 %, 85 %] during normal control |
+| valve servo | dead-reckoned position, 145 s full stroke, position deadband 0.02, motor stops at the target/limits |
+| anti-short-cycle | heater does not restart within 180 s of stopping |
+
+Not emulated (hardware supervision that has no meaning here): pump current
+plausibility, relay-weld detection, encoder resync/homing, the MPC path, DHW inference.
+
+Two deliberate deviations, both documented:
+
+* **sensor inputs arrive on MQTT** (`sim/temp_*`) because there are no probes;
+* **`state/mixer_open` / `state/mixer_close` exist** so the pulsed motor is visible to
+  the plant. The firmware has no such state topic (the relays are internal); it
+  publishes `state/mixer_position` only.
+
+The emulation also has an optional **HA stub** (`HPN_HA_STUB=1`, default on): Home
+Assistant normally publishes retained `ON` commands every ~5 minutes to keep the
+circuits alive, so with no HA in the stack the stub sends those keep-alives itself. Set
+`HPN_HA_STUB=0` when a real HA (or your own publisher) drives the controller.
+
+### Running the demo
+
+The demo scenario `scenarios/heatpumpsn_house.yaml` is built for it:
+
+```
+boiler1 ──┬─ pump1 → radiator → living room          (circuit rad1)
+          ├─ pump2 → radiator → bedroom              (circuit rad2)
+          └─ mixer1 → pump3 → floor pipes → bathroom (circuit floor, mixer before pump)
+```
+
+```bash
+# on the runtime host
+TB_MODULES="mqtt controllers" bin/tbctl install && bin/tbctl up
+curl -s -X POST "http://localhost:8081/api/scenario?run=1&save=1" \
+     -H 'Content-Type: text/yaml' --data-binary @scenarios/heatpumpsn_house.yaml
+bin/tbctl ctl heatpumpsn up
+
+# watch the plant follow the controller
+curl -s http://localhost:8081/api/sensors | jq '{boiler: .sensors["boiler1.burner_on"],
+       pos: .sensors["mixer1.position"], fwd: .sensors["mixer1.supply_temp"],
+       bath: .sensors["bathroom.temperature"]}'
+docker compose logs -f heatpumpsn
+docker compose exec mosquitto mosquitto_sub -t 'heatpumpsn/#' -v
+```
+
+What you should see: the heater stays off for the first ~180 s (anti-short-cycle), then
+the pumps run and the floor circuit opens through a 30 s flush, the mixer tracks the
+35 °C floor setpoint, and the rooms warm up. Turn a circuit off
+(`mosquitto_pub -t heatpumpsn/controller/cmd/heating_loop_1 -m OFF`) and its pump keeps
+running for 300 s while the heater follows the remaining demands.
+
+Timing note: the simulator runs at 4x (`dt 2` / `tick 0.5`) while the controller thinks
+in real seconds, so its valve dead-reckoning drifts from the simulated valve. The
+closed loop does not care — it controls on measured temperature.
+
+### Porting another controller
+
+1. create `controllers/<name>/` with `controller.json`, your code and a `Dockerfile`;
+2. add a compose service behind the `controllers` profile (and the
+   `thermobench.controller` label if you want it in `docker ps` filters);
+3. describe its topics in the scenario `mqtt:` section (or use the generic topics);
+4. `bin/tbctl ctl <name> up`.

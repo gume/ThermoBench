@@ -12,7 +12,7 @@ import logging
 import os
 from pathlib import Path
 
-from flask import Flask, send_from_directory
+from flask import Flask, Response, send_from_directory
 
 from .api import make_api
 from .engine import SimulationEngine
@@ -38,6 +38,13 @@ def create_app(scenario_source, mqtt: dict | None = None, autostart: bool = Fals
     @app.get("/")
     def index():
         return send_from_directory(app.static_folder, "index.html")
+
+    @app.get("/docs")
+    @app.get("/api/docs")
+    def docs():
+        from .openapi import swagger_ui_html
+        return Response(swagger_ui_html(f"/api/openapi.json", "ThermoBench API"),
+                        mimetype="text/html")
 
     return app
 

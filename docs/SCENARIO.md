@@ -1,0 +1,194 @@
+# Scenario reference
+
+A scenario is one YAML (or JSON) document that describes the plant: its components and
+the connections between their ports. The simulator loads it, steps it, and exposes
+everything over the API. Two scenarios ship with the repo:
+
+| file | what it shows |
+|---|---|
+| [scenarios/demo_house.yaml](../scenarios/demo_house.yaml) | two circuits, mixer + radiator + floor + AC, all controls on the dashboard |
+| [scenarios/heatpumpsn_house.yaml](../scenarios/heatpumpsn_house.yaml) | three circuits driven by the HeatpumpsN controller pod, mixer before the pump |
+
+Machine-readable companion: `GET /api/scenario/schema` (JSON Schema, with the full
+component catalogue under `x-component-types`) and `GET /api/component-types`.
+
+## Document structure
+
+```yaml
+name: my_house                 # drives MQTT topic names and the dashboard title
+time:
+  dt: 5                        # simulated seconds per step (default 1)
+  tick_interval: 1.0           # wall-clock seconds between steps in live mode (default 1)
+                               # time scale = dt / tick_interval
+  max_dt: 10                   # internal sub-step limit for stability (default 10)
+  history: 7200                # recorded points kept for /api/history and the chart
+weather:
+  outdoor_temp: -6.0           # default ambient for rooms that do not set their own
+components: [...]              # see below
+connections: [...]             # 'component.output_port' -> 'component.input_port'
+mqtt:                          # optional: map external controller topics
+  subscribe: [...]
+  publish: [...]
+```
+
+Everything is validated before the scenario replaces the running one: unknown component
+types, duplicate ids, unknown ports, wrong port direction and bad `mqtt` entries are
+rejected with a message naming the offending component and port.
+
+## Components
+
+```yaml
+- id: mixer1                   # unique id; used in connections and in the API paths
+  type: mixer                  # registered component type
+  params: {pulse_rate: 0.0069} # internal tunables: get/set/monitor, not the control contract
+  controls: {pulse_open: false} # initial control values (optional)
+```
+
+Three groups of fields, all visible in the API:
+
+* **controls** — writable from the dashboard, `POST /api/components/<id>/controls/<name>`
+  and MQTT. Some are *momentary* (`momentary: true`): they auto-release after a
+  `duration` instead of latching.
+* **sensors** — read-only measurements, published every tick.
+* **params** — internal tuning; readable and writable, but never part of the control
+  contract a controller relies on.
+
+### Starter kit
+
+| type | controls | sensors | ports (in → / out →) |
+|---|---|---|---|
+| `boiler` | `on`, `setpoint` | `supply_temp`, `tank_temp`, `burner_on`, `power_kw`, `energy_kwh` | `return_temp` (avg), `flow` (sum) / `supply_temp` |
+| `pump` | `on` | `flow`, `running`, `power_w`, `energy_kwh` | — / `flow` |
+| `mixer` | `pulse_open`, `pulse_close` (momentary) | `position`, `supply_temp` | `hot_temp`, `cold_temp` (avg) / `supply_temp` |
+| `radiator` | — | `heat_kw`, `return_temp`, `mean_temp` | `supply_temp`, `flow`, `room_temp` / `return_temp`, `heat_kw` |
+| `floor` | — | `heat_kw`, `slab_temp`, `return_temp` | `supply_temp`, `flow`, `room_temp` / `return_temp`, `heat_kw` |
+| `ac` | `on`, `mode`, `setpoint` | `heat_kw`, `elec_kw`, `running`, `energy_kwh` | `room_temp` / `heat_kw` |
+| `room` | `setpoint` | `temperature`, `heat_in_kw`, `loss_kw` | `heat_kw` (sum), `outdoor_temp` / `temperature` |
+
+Key parameters (full list and ranges: `GET /api/component-types`):
+
+| type | parameters worth knowing |
+|---|---|
+| `boiler` | `rated_power_kw`, `tank_l`, `hysteresis_c`, `max_temp_c`, `standby_loss_kw`, `initial_tank_temp` |
+| `pump` | `rated_flow_lpm`, `ramp_s`, `power_w` |
+| `mixer` | `pulse_rate` (position per second while a pulse is active), `lag_s`, `initial_position`, `before_pump` (layout hint for the diagram) |
+| `radiator` | `rated_power_kw`, `nominal_delta_t`, `exponent`, `circuit` (column in the diagram) |
+| `floor` | `rated_power_kw`, `slab_capacity_kj_per_k`, `pipe_ua_w_per_k`, `floor_ua_w_per_k`, `circuit` |
+| `ac` | `rated_heat_kw`, `cop`, `hysteresis_c`, `lag_s` |
+| `room` | `volume_m3`, `ua_w_per_k`, `internal_capacity_kj_per_k`, `outdoor_temp`, `solar_gain_kw`, `initial_temp` |
+
+## Connections
+
+```yaml
+connections:
+  - {from: boiler1.supply_temp, to: mixer1.hot_temp}   # mapping form
+  - [pump1.flow, rad_living.flow]                      # list form
+```
+
+An output port may feed several inputs (a boiler supplying three circuits); an input
+port may take several connections, merged by the port's `combine` rule:
+
+* `sum` — the boiler's `flow` (all pumps) or a room's `heat_kw` (all emitters)
+* `average` — the boiler's `return_temp`, the mixer's `cold_temp`
+* `last` — plain single-source values
+
+Each tick the engine feeds every input from the previous tick's output snapshot and
+then steps all components, so feedback loops have exactly one tick of delay.
+
+### A complete circuit
+
+```yaml
+# forward: boiler -> mixer (hot port) -> pump -> floor pipes -> room
+# return:  floor pipes -> boiler, and floor pipes -> mixer (cold port), the
+#          recirculation the mixer blends in
+- {from: boiler1.supply_temp, to: mixer1.hot_temp}
+- {from: mixer1.supply_temp, to: floor_bath.supply_temp}
+- {from: pump3.flow, to: floor_bath.flow}
+- {from: pump3.flow, to: boiler1.flow}
+- {from: floor_bath.return_temp, to: mixer1.cold_temp}
+- {from: floor_bath.return_temp, to: boiler1.return_temp}
+- {from: bathroom.temperature, to: floor_bath.room_temp}
+- {from: floor_bath.heat_kw, to: bathroom.heat_kw}
+```
+
+The pump only carries flow; the temperature path goes through the mixer into the
+emitter. That models both plumbing orders. The order drawn on the dashboard comes from
+the mixer's `before_pump` parameter (`true` = boiler → mixer → pump → emitter).
+
+## `mqtt:` — mapping an external controller's topics
+
+The simulator always publishes its own generic topics
+(`<prefix>/<scenario>/sensors/...`, see [API.md](API.md#mqtt)). Controllers usually
+speak a contract of their own, so the scenario can translate:
+
+```yaml
+mqtt:
+  subscribe:                     # external topic -> simulator control
+    - topic: "heatpumpsn/controller/state/heater_physical"
+      component: boiler1
+      control: on
+      kind: bool                 # bool: ON/OFF/1/0/true/false; number: plain text; string
+      on: "ON"                   # optional: payload words for true/false
+      off: "OFF"
+    - topic: "plant/setpoint/+"
+      component: boiler1
+      control: setpoint
+      kind: number
+      scale: 0.5                 # value = payload * scale + offset
+      offset: 0
+  publish:                       # simulator sensor -> external topic
+    - topic: "heatpumpsn/controller/sim/temp_boiler"
+      component: boiler1
+      sensor: supply_temp
+      decimals: 2
+      retain: false
+```
+
+* Topics support MQTT wildcards `+` and `#`.
+* `subscribe` rules are applied before the generic simulator topics, so a mapping may
+  reuse a topic the generic scheme also uses.
+* The mapping is rebuilt when a scenario is uploaded or restarted; the bridge drops the
+  old subscriptions and subscribes the new ones.
+* Both sides are optional: a scenario with no `mqtt:` section simply has no mapping.
+
+The full, working example is the HeatpumpsN mapping in
+[scenarios/heatpumpsn_house.yaml](../scenarios/heatpumpsn_house.yaml) — documented in
+[CONTROLLERS.md](CONTROLLERS.md).
+
+## Time and speed
+
+`dt` is simulated seconds per step, `tick_interval` the wall clock between steps:
+
+| goal | setting |
+|---|---|
+| watch a slow thermal plant | `dt: 5, tick_interval: 1.0` → 5x |
+| controller-in-the-loop demo | `dt: 2, tick_interval: 0.5` → 4x |
+| manual stepping / tests | stop the clock, `POST /api/sim/step {"steps": N}` |
+
+Valve travel and controller timers are configured in seconds; keep `dt` small enough
+that a full stroke stays smooth (`pulse_rate = 1 / travel_seconds`).
+
+## Writing your own component type
+
+```python
+from thermobench.component import Component, FieldSpec, PortSpec, register
+
+@register
+class HeatPump(Component):
+    type_name = "heatpump"
+    controls = {"on": FieldSpec("bool", True),
+                "setpoint": FieldSpec("number", 55.0, 5, 90, "°C")}
+    sensors = {"supply_temp": FieldSpec("number", 20.0, unit="°C"),
+               "cop": FieldSpec("number", 4.0)}
+    params = {"rated_heat_kw": FieldSpec("number", 8.0, 0, 100, "kW")}
+    input_ports = {"return_temp": PortSpec("input", "number", "°C", combine="average"),
+                   "flow": PortSpec("input", "number", "L/min")}
+    output_ports = {"supply_temp": PortSpec("output", "number", "°C")}
+
+    def step(self, dt, inputs):
+        ...  # read self._controls / self._params, write self._sensors / self._outputs
+```
+
+Import the module before the scenario is loaded (e.g. from
+`thermobench/components/__init__.py`), then use `type: heatpump`. The new type shows up
+in `/api/component-types`, in the scenario schema and on the dashboard automatically.

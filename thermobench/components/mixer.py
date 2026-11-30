@@ -29,6 +29,9 @@ class ThreeWayMixer(Component):
                                 description="Position change per second while pulsed"),
         "lag_s": FieldSpec("number", 3.0, 0.0, 120.0, "s", "Actuator/thermal lag"),
         "initial_position": FieldSpec("number", 0.5, 0.0, 1.0),
+        "before_pump": FieldSpec("bool", False,
+                                 description="Plumbing/layout hint: mixer sits before the "
+                                             "pump on the forward line"),
     }
     input_ports = {
         "hot_temp": PortSpec("input", "number", "°C", combine="last",

@@ -146,4 +146,16 @@ def validate_scenario(data: Any) -> dict:
                 f"connection '{dst}': '{dc}' ({id_to_cls[dc].type_name}) has no input port '{dp}'")
         scenario["connections"].append({"from": f"{sc}.{sp}", "to": f"{dc}.{dp}"})
 
+    mqtt = data.get("mqtt")
+    if mqtt is not None:
+        if not isinstance(mqtt, dict):
+            raise ScenarioError("'mqtt' must be a mapping with 'subscribe'/'publish' lists")
+        from .mqtt_map import MqttMap, MqttMapError
+        try:
+            MqttMap(mqtt, ids)  # structural validation only
+        except MqttMapError as e:
+            raise ScenarioError(f"mqtt: {e}") from e
+        scenario["mqtt"] = {"subscribe": list(mqtt.get("subscribe") or []),
+                            "publish": list(mqtt.get("publish") or [])}
+
     return scenario

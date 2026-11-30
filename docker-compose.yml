@@ -25,6 +25,7 @@ services:
       - ./scenarios:/app/scenarios
       - ./tests:/app/tests:ro
       - ./runtime:/app/runtime:ro
+      - ./controllers:/app/controllers:ro   # controller pods: code + metadata (tests import them)
     environment:
       TB_SCENARIO: ${TB_SCENARIO:-scenarios/demo_house.yaml}
       TB_MQTT_HOST: ${TB_MQTT_HOST:-}   # set by the mqtt module override
@@ -61,3 +62,29 @@ services:
     # run the agent from the mounted service folder so `push-api` updates take
     # effect on restart without rebuilding the image
     command: ["python3", "/srv/thermobench/runtime/agent.py"]
+
+  # ---------------------------------------------------------------------------
+  # Controllers (pods): external brains that drive the plant through the
+  # simulator's controls and sensors. They come and go independently of the
+  # simulator: profile "controllers", managed via /rapi/controllers or
+  # `bin/tbctl controllers`. A pod may also run elsewhere and talk to the same
+  # MQTT broker / REST API instead of being a container here.
+  # ---------------------------------------------------------------------------
+  heatpumpsn:
+    build: ./controllers/heatpumpsn
+    image: thermobench/heatpumpsn:latest
+    container_name: thermobench-heatpumpsn
+    profiles: ["controllers"]
+    restart: unless-stopped
+    depends_on:
+      - mosquitto
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      HPN_BASE_TOPIC: heatpumpsn/controller
+      HPN_HA_STUB: ${HPN_HA_STUB:-1}
+      HPN_FLOOR_SETPOINT: ${HPN_FLOOR_SETPOINT:-35}
+      HPN_TICK_S: ${HPN_TICK_S:-2}
+    labels:
+      thermobench.controller: "heatpumpsn"
+      thermobench.controller.kind: "mqtt"

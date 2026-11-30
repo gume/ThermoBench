@@ -1,0 +1,143 @@
+# ThermoBench / HeatpumpsN demo: a house with three heating circuits driven by the
+# HeatpumpsN controller pod (controllers/heatpumpsn).
+#
+#   radiator circuit 1   boiler -> pump1 -> radiator -> living room
+#   radiator circuit 2   boiler -> pump2 -> radiator -> bedroom
+#   floor circuit        boiler -> mixer1 -> pump3 -> floor pipes -> bathroom
+#                        (in this house the mixer sits BEFORE the pump)
+#
+# The controller owns the heater relay, the three pump relays and the pulsed
+# open/close motor of the mixer. It reads the three temperatures physically mounted on
+# the plant: boiler flow (before the mixer), mixed floor flow and floor return.
+#
+# MQTT contract (identical to the ESP32 firmware, base topic heatpumpsn/controller):
+#   controller -> plant   state/heater_physical       ON/OFF
+#                         state/pump_1_physical       ON/OFF
+#                         state/pump_2_physical       ON/OFF
+#                         state/floor_pump_physical   ON/OFF
+#                         state/mixer_open            ON while the motor opens
+#                         state/mixer_close           ON while the motor closes
+#   plant -> controller   sim/temp_boiler  sim/temp_mix  sim/temp_return
+#
+# Time base: dt 2 s per tick, 0.5 s wall clock -> 4x real time. The valve needs
+# 145 s of simulated time for a full stroke (pulse_rate = 1/145 per second).
+name: heatpumpsn_house
+
+time:
+  dt: 2
+  tick_interval: 0.5
+  max_dt: 10
+  history: 7200
+
+weather:
+  outdoor_temp: -6.0
+
+components:
+  # --- heat source (relay owned by HeatpumpsN) ------------------------------
+  - id: boiler1
+    type: boiler
+    params: {rated_power_kw: 24.0, tank_l: 12.0, hysteresis_c: 2.0, max_temp_c: 80.0,
+             standby_loss_kw: 0.05, initial_tank_temp: 30.0}
+    controls: {on: false, setpoint: 60.0}
+
+  # --- circuit rad1 ---------------------------------------------------------
+  - id: pump1
+    type: pump
+    params: {rated_flow_lpm: 12.0, ramp_s: 5.0, power_w: 70.0}
+    controls: {on: false}
+
+  - id: rad_living
+    type: radiator
+    params: {rated_power_kw: 2.4, nominal_delta_t: 20.0, exponent: 1.3, circuit: rad1}
+
+  - id: living
+    type: room
+    params: {volume_m3: 65.0, ua_w_per_k: 60.0, internal_capacity_kj_per_k: 200.0,
+             initial_temp: 18.0}
+    controls: {setpoint: 21.0}
+
+  # --- circuit rad2 ---------------------------------------------------------
+  - id: pump2
+    type: pump
+    params: {rated_flow_lpm: 6.0, ramp_s: 5.0, power_w: 45.0}
+    controls: {on: false}
+
+  - id: rad_bed
+    type: radiator
+    params: {rated_power_kw: 1.4, nominal_delta_t: 20.0, exponent: 1.3, circuit: rad2}
+
+  - id: bedroom
+    type: room
+    params: {volume_m3: 38.0, ua_w_per_k: 34.0, internal_capacity_kj_per_k: 120.0,
+             initial_temp: 17.5}
+    controls: {setpoint: 20.0}
+
+  # --- circuit floor (mixer before the pump) --------------------------------
+  - id: mixer1
+    type: mixer
+    params: {pulse_rate: 0.0069, lag_s: 5.0, initial_position: 0.0,
+             before_pump: true}          # layout: boiler -> mixer -> pump -> floor
+    controls: {pulse_open: false, pulse_close: false}
+
+  - id: pump3
+    type: pump
+    params: {rated_flow_lpm: 8.0, ramp_s: 5.0, power_w: 55.0}
+    controls: {on: false}
+
+  - id: floor_bath
+    type: floor
+    params: {rated_power_kw: 2.0, slab_capacity_kj_per_k: 1200.0,
+             pipe_ua_w_per_k: 320.0, floor_ua_w_per_k: 14.0,
+             initial_slab_temp: 22.0, circuit: floor}
+
+  - id: bathroom
+    type: room
+    params: {volume_m3: 22.0, ua_w_per_k: 18.0, internal_capacity_kj_per_k: 60.0,
+             initial_temp: 19.0}
+    controls: {setpoint: 22.0}
+
+connections:
+  # hydraulic flow: pumps move the water, the boiler sees the sum
+  - {from: pump1.flow, to: boiler1.flow}
+  - {from: pump2.flow, to: boiler1.flow}
+  - {from: pump3.flow, to: boiler1.flow}
+  - {from: pump1.flow, to: rad_living.flow}
+  - {from: pump2.flow, to: rad_bed.flow}
+  - {from: pump3.flow, to: floor_bath.flow}
+
+  # forward temperatures
+  - {from: boiler1.supply_temp, to: rad_living.supply_temp}
+  - {from: boiler1.supply_temp, to: rad_bed.supply_temp}
+  - {from: boiler1.supply_temp, to: mixer1.hot_temp}       # water before the mixer
+  - {from: mixer1.supply_temp, to: floor_bath.supply_temp} # mixed water after the mixer
+
+  # returns: back to the boiler, and to the mixer cold port for recirculation
+  - {from: rad_living.return_temp, to: boiler1.return_temp}
+  - {from: rad_bed.return_temp, to: boiler1.return_temp}
+  - {from: floor_bath.return_temp, to: boiler1.return_temp}
+  - {from: floor_bath.return_temp, to: mixer1.cold_temp}
+
+  # room feedback into the emitters
+  - {from: living.temperature, to: rad_living.room_temp}
+  - {from: bedroom.temperature, to: rad_bed.room_temp}
+  - {from: bathroom.temperature, to: floor_bath.room_temp}
+
+  # heat delivered into the rooms
+  - {from: rad_living.heat_kw, to: living.heat_kw}
+  - {from: rad_bed.heat_kw, to: bedroom.heat_kw}
+  - {from: floor_bath.heat_kw, to: bathroom.heat_kw}
+
+# External controller mapping: the simulator listens on the controller's state topics
+# and republishes its probes on the topics the controller expects.
+mqtt:
+  subscribe:
+    - {topic: "heatpumpsn/controller/state/heater_physical", component: boiler1, control: on, kind: bool}
+    - {topic: "heatpumpsn/controller/state/pump_1_physical", component: pump1, control: on, kind: bool}
+    - {topic: "heatpumpsn/controller/state/pump_2_physical", component: pump2, control: on, kind: bool}
+    - {topic: "heatpumpsn/controller/state/floor_pump_physical", component: pump3, control: on, kind: bool}
+    - {topic: "heatpumpsn/controller/state/mixer_open", component: mixer1, control: pulse_open, kind: bool}
+    - {topic: "heatpumpsn/controller/state/mixer_close", component: mixer1, control: pulse_close, kind: bool}
+  publish:
+    - {topic: "heatpumpsn/controller/sim/temp_boiler", component: boiler1, sensor: supply_temp, decimals: 2}
+    - {topic: "heatpumpsn/controller/sim/temp_mix", component: mixer1, sensor: supply_temp, decimals: 2}
+    - {topic: "heatpumpsn/controller/sim/temp_return", component: floor_bath, sensor: return_temp, decimals: 2}

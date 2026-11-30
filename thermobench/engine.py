@@ -32,6 +32,7 @@ class SimulationEngine:
         self.source = source
         self._lock = threading.RLock()
         self._listeners: List[Callable[[float, Dict[str, Any]], None]] = []
+        self._reload_listeners: List[Callable[["SimulationEngine"], None]] = []
         self._load()
         if autostart:
             self.start_live()
@@ -73,6 +74,8 @@ class SimulationEngine:
         self._thread: Optional[threading.Thread] = None
         self._pending: List[Tuple[float, str, str, Any]] = []  # (due, comp, control, release)
         self.history: deque = deque(maxlen=self.history_len)
+        from .mqtt_map import MqttMap
+        self.mqtt_map = MqttMap(scenario.get("mqtt"), self.components)
         self._record()
 
     def _get(self, comp_id: str) -> Component:
@@ -207,13 +210,40 @@ class SimulationEngine:
             was = self.running
             self._stop_live_locked()
             self._load()
+            self._notify_reload()
             if (was if run is None else bool(run)):
                 self._start_live_locked()
+
+    def switch_scenario(self, source: Any, run: Optional[bool] = None) -> None:
+        """Replace the running scenario with another one (path, YAML text or dict).
+
+        Reload listeners (MQTT mapping, dashboards) are notified before live mode
+        restarts, so they can re-bind to the new components and topics.
+        """
+        with self._lock:
+            was = self.running
+            self._stop_live_locked()
+            self.source = source
+            self._load()
+            self._notify_reload()
+            if (was if run is None else bool(run)):
+                self._start_live_locked()
+
+    def _notify_reload(self) -> None:
+        for cb in self._reload_listeners:
+            try:
+                cb(self)
+            except Exception:
+                pass  # listeners must never break the simulation
 
     # ---- listeners / snapshots ------------------------------------------------------
     def add_listener(self, cb: Callable[[float, Dict[str, Any]], None]) -> None:
         """Register a callback invoked after every recorded tick: cb(sim_time, flat_sensors)."""
         self._listeners.append(cb)
+
+    def add_reload_listener(self, cb: Callable[["SimulationEngine"], None]) -> None:
+        """Register a callback invoked after the scenario is (re)loaded: cb(engine)."""
+        self._reload_listeners.append(cb)
 
     def status(self) -> dict:
         with self._lock:

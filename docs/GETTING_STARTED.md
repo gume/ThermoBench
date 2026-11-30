@@ -175,11 +175,64 @@ bin/tbctl ratest                 # POST /rapi/test  -> pytest in the simulator c
 # with args: bin/tbctl ratest "-q -x tests/test_engine.py"
 ```
 
-Expected tail of the output: `66 passed`.
+Expected tail of the output: `97 passed`.
 
-## 8. Stop / clean up
+## 8. Explore the self-documenting API
+
+Everything the API knows about itself is served by the running build, so it can never go
+stale:
 
 ```bash
+bin/tbctl docs                    # prints every documentation URL for your tunnel ports
+open http://localhost:8081/docs            # Swagger UI: try the calls in the browser
+curl -s http://localhost:8081/api/openapi.json | jq '.info.description'
+curl -s http://localhost:8081/api/component-types | jq '.types'
+curl -s http://localhost:8081/api/scenario/schema | jq '.properties | keys'
+curl -s http://localhost:8091/rapi/openapi.json | jq '.paths | keys'
+```
+
+Build a scenario of your own from the component catalogue, upload it and run it — the
+whole loop in three calls:
+
+```bash
+curl -s -X POST "http://localhost:8081/api/scenario?run=1" \
+     -H 'Content-Type: text/yaml' --data-binary @scenarios/demo_house.yaml | jq .components
+curl -s http://localhost:8081/api/sensors | jq '.sensors | keys[0:5]'
+curl -s -X POST http://localhost:8081/api/components/boiler1/controls/setpoint \
+     -H 'Content-Type: application/json' -d '{"value": 62}'
+```
+
+More: [API.md](API.md) (the workflow as curl calls) and [SCENARIO.md](SCENARIO.md) (the
+file format).
+
+## 9. Run a controller pod against the simulation
+
+The HeatpumpsN controller drives the boiler, three pumps and a pulsed mixer over MQTT.
+It needs the `mqtt` and `controllers` modules and the three-circuit scenario:
+
+```bash
+# on the target host, in the service folder: enable the modules once
+printf 'TB_MODULES="mqtt controllers"\nTB_SCENARIO=scenarios/heatpumpsn_house.yaml\n' \
+  >> config/tb.env
+bin/tbctl install && bin/tbctl up          # builds mosquitto + the controller image
+
+# from the dev machine, through the tunnel
+curl -s -X POST "http://localhost:8081/api/scenario?run=1&save=1" \
+     -H 'Content-Type: text/yaml' --data-binary @scenarios/heatpumpsn_house.yaml | jq .name
+bin/tbctl controllers                      # heatpumpsn: local, stopped
+bin/tbctl ctl heatpumpsn up
+bin/tbctl rapi "logs?service=heatpumpsn&tail=20"
+curl -s http://localhost:8081/api/sensors | jq '.sensors | with_entries(select(
+       .key | test("burner_on|mixer1.position|mixer1.supply_temp|bathroom.temperature")))'
+```
+
+Expect: heater off for the first ~180 s (anti-short-cycle), then pumps on, the mixer
+opens through a 30 s flush and tracks the 35 °C floor setpoint, the rooms warm up.
+
+## 10. Stop / clean up
+
+```bash
+bin/tbctl ctl heatpumpsn down                        # stop the controller first (optional)
 curl -s -X POST http://localhost:8091/rapi/down      # stop the services (agent keeps running)
 curl -s -X POST "http://localhost:8091/rapi/down?all=1"   # tear down everything, incl. the agent
 # start again later:

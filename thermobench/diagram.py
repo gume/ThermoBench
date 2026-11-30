@@ -158,6 +158,9 @@ def build_diagram(snapshot: dict) -> dict:
         emit_x = x0 + EMIT_OFF
         room_x = x0 + ROOM_OFF
         pump, mixer = circuit_feed(ids)
+        # forward-line order: pump then mixer, unless the mixer is plumbed before the pump
+        mixer_first = bool(mixer and comps[mixer]["params"].get("before_pump"))
+        pump_y, mixer_y = (MIXER_Y, PUMP_Y) if mixer_first else (PUMP_Y, MIXER_Y)
         col_bottom = ROWS_Y0 + EMIT_H
 
         labels.append({"x": x0 + 8, "y": BUS_SUPPLY_Y - 8, "text": f"{circuit_name.upper()} CIRCUIT",
@@ -173,11 +176,11 @@ def build_diagram(snapshot: dict) -> dict:
                       "kind": "return", "width": 3.5})
 
         if pump:
-            nodes.append(node(pump, "pump", fx - 15, PUMP_Y - 15, 30, 30, circuit_name))
+            nodes.append(node(pump, "pump", fx - 15, pump_y - 15, 30, 30, circuit_name))
         if mixer:
-            nodes.append(node(mixer, "mixer", fx - 15, MIXER_Y - 15, 30, 30, circuit_name))
+            nodes.append(node(mixer, "mixer", fx - 15, mixer_y - 15, 30, 30, circuit_name))
             # three-way: cold port taps the return line
-            pipes.append({"points": [(rx, MIXER_Y), (fx + 15, MIXER_Y)],
+            pipes.append({"points": [(rx, mixer_y), (fx + 15, mixer_y)],
                           "kind": "cold", "width": 2})
 
         for row in rows:

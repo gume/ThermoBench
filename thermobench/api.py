@@ -1,11 +1,34 @@
 """REST API for the simulator (Flask blueprint factory)."""
 from __future__ import annotations
 
+import json
+import re
+from pathlib import Path
+
+import yaml
 from flask import Blueprint, Response, jsonify, request
 
 from .component import ComponentError
 from .diagram import build_diagram, render_svg
 from .engine import EngineError
+from .mqtt_map import MqttMapError
+from .openapi import build_spec, component_catalog, scenario_json_schema
+from .scenario import ScenarioError, _yaml_load, validate_scenario
+
+SCENARIO_DIR = Path(__file__).resolve().parents[1] / "scenarios"
+
+
+def _truthy(value) -> bool:
+    return str(value).lower() in ("1", "true", "yes", "on")
+
+
+def _falsey(value) -> bool:
+    return str(value).lower() in ("0", "false", "no", "off")
+
+
+def _slug(name: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(name)).strip("_")
+    return slug or "scenario"
 
 
 def make_api(engine) -> Blueprint:
@@ -55,6 +78,71 @@ def make_api(engine) -> Blueprint:
     @bp.get("/scenario")
     def scenario():
         return jsonify({"ok": True, "scenario": engine.scenario})
+
+    @bp.post("/scenario")
+    def scenario_upload():
+        """Validate a scenario document (YAML or JSON) and activate it."""
+        raw = request.get_data(as_text=True)
+        if not raw or not raw.strip():
+            return err(ScenarioError("request body is empty; send a YAML or JSON scenario"), 400)
+        ctype = (request.content_type or "").lower()
+        try:
+            if "json" in ctype:
+                data = json.loads(raw)
+            else:
+                data = _yaml_load(raw)
+            new = validate_scenario(data)
+        except (ScenarioError, MqttMapError, json.JSONDecodeError, yaml.YAMLError) as e:
+            return err(e, 400)
+
+        run_arg = request.args.get("run")
+        run = None if run_arg is None else (True if _truthy(run_arg) else False)
+        save = _truthy(request.args.get("save", ""))
+
+        saved = None
+        source = new
+        if save:
+            SCENARIO_DIR.mkdir(parents=True, exist_ok=True)
+            path = SCENARIO_DIR / f"{_slug(new['name'])}.yaml"
+            path.write_text(yaml.safe_dump(new, sort_keys=False, allow_unicode=True))
+            saved = str(path.relative_to(SCENARIO_DIR.parent))
+            source = saved
+        try:
+            engine.switch_scenario(source, run=run)
+        except (ScenarioError, MqttMapError, ComponentError) as e:
+            return err(e, 400)
+
+        st = engine.status()
+        controls = {cid: sorted(c.controls) for cid, c in engine.components.items()}
+        sensors = {cid: sorted(c.sensors) for cid, c in engine.components.items()}
+        return jsonify({
+            "ok": True, "name": st["name"], "running": st["running"],
+            "sim_time": st["sim_time"], "saved": saved,
+            "components": list(engine.components),
+            "controls": controls, "sensors": sensors,
+            "mqtt_mapped_topics": engine.mqtt_map.topics(),
+            "next": {"components": "/api/components",
+                     "state": "/api/state",
+                     "sensors": "/api/sensors",
+                     "controls": "/api/components/{component}/controls",
+                     "start": "/api/sim/start",
+                     "docs": "/docs"},
+        })
+
+    # ---- self-description ---------------------------------------------------
+    @bp.get("/component-types")
+    def component_types_api():
+        return jsonify({"ok": True, "types": component_catalog()})
+
+    @bp.get("/scenario/schema")
+    def scenario_schema_api():
+        return jsonify(scenario_json_schema())
+
+    @bp.get("/openapi.json")
+    def openapi_json():
+        resp = jsonify(build_spec(server_url=request.script_root or "/"))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
 
     @bp.get("/connections")
     def connections():
