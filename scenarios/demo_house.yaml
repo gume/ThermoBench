@@ -1,6 +1,6 @@
-# ThermoBench demo scenario: a two-room house heated by a boiler circuit
-# (pump + three-way mixer + radiators + floor heating) with an AC unit as
-# additional heat source in the living room.
+# ThermoBench demo scenario: a two-room house with two heating circuits.
+# Living circuit: pump1 + mixer1 -> radiator + floor heating (+ AC as an extra
+# air-side heat source). Bedroom circuit: pump2 + mixer2 -> radiator.
 name: demo_house
 
 time:
@@ -19,6 +19,7 @@ components:
              standby_loss_kw: 0.05, initial_tank_temp: 35.0}
     controls: {on: true, setpoint: 65.0}
 
+  # --- living circuit -------------------------------------------------------
   - id: pump1
     type: pump
     params: {rated_flow_lpm: 14.0, ramp_s: 5.0, power_w: 70.0}
@@ -31,10 +32,6 @@ components:
   - id: rad_living
     type: radiator
     params: {rated_power_kw: 2.5, nominal_delta_t: 20.0, exponent: 1.3, circuit: main}
-
-  - id: rad_bed
-    type: radiator
-    params: {rated_power_kw: 1.5, nominal_delta_t: 20.0, exponent: 1.3, circuit: main}
 
   - id: floor_living
     type: floor
@@ -52,6 +49,20 @@ components:
              solar_gain_kw: 0.0, initial_temp: 18.5}
     controls: {setpoint: 21.0}
 
+  # --- bedroom circuit ------------------------------------------------------
+  - id: pump2
+    type: pump
+    params: {rated_flow_lpm: 6.0, ramp_s: 5.0, power_w: 40.0}
+    controls: {on: true}
+
+  - id: mixer2
+    type: mixer
+    params: {pulse_rate: 0.05, lag_s: 3.0, initial_position: 0.6}
+
+  - id: rad_bed
+    type: radiator
+    params: {rated_power_kw: 1.5, nominal_delta_t: 20.0, exponent: 1.3, circuit: bedroom}
+
   - id: bedroom
     type: room
     params: {volume_m3: 40.0, ua_w_per_k: 20.0, internal_capacity_kj_per_k: 120.0,
@@ -59,24 +70,26 @@ components:
     controls: {setpoint: 20.0}
 
 connections:
-  # hydraulic: the pump drives the boiler and all emitters on the main circuit
+  # pumps drive their circuit and the boiler (boiler flow input sums the pumps)
   - {from: pump1.flow, to: boiler1.flow}
+  - {from: pump2.flow, to: boiler1.flow}
   - {from: pump1.flow, to: rad_living.flow}
-  - {from: pump1.flow, to: rad_bed.flow}
   - {from: pump1.flow, to: floor_living.flow}
-  # boiler -> mixer hot port
+  - {from: pump2.flow, to: rad_bed.flow}
+  # boiler -> the hot port of each circuit's mixer
   - {from: boiler1.supply_temp, to: mixer1.hot_temp}
-  # mixer mixed supply -> emitters
+  - {from: boiler1.supply_temp, to: mixer2.hot_temp}
+  # mixed supply -> emitters
   - {from: mixer1.supply_temp, to: rad_living.supply_temp}
-  - {from: mixer1.supply_temp, to: rad_bed.supply_temp}
   - {from: mixer1.supply_temp, to: floor_living.supply_temp}
-  # emitter returns -> boiler return and mixer cold port (averaged)
+  - {from: mixer2.supply_temp, to: rad_bed.supply_temp}
+  # emitter returns -> boiler return (averaged) and to their circuit's mixer cold port
   - {from: rad_living.return_temp, to: boiler1.return_temp}
   - {from: rad_bed.return_temp, to: boiler1.return_temp}
   - {from: floor_living.return_temp, to: boiler1.return_temp}
   - {from: rad_living.return_temp, to: mixer1.cold_temp}
-  - {from: rad_bed.return_temp, to: mixer1.cold_temp}
   - {from: floor_living.return_temp, to: mixer1.cold_temp}
+  - {from: rad_bed.return_temp, to: mixer2.cold_temp}
   # room temperature feedback to emitters and AC
   - {from: living.temperature, to: rad_living.room_temp}
   - {from: living.temperature, to: floor_living.room_temp}

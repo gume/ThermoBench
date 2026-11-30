@@ -15,7 +15,7 @@ def test_status(api_client):
     assert j["ok"] is True
     assert j["name"] == "demo_house"
     assert j["running"] is False
-    assert j["components"] == 9
+    assert j["components"] == 11
 
 
 def test_step_and_sim_time(api_client):
@@ -95,8 +95,8 @@ def test_components_and_detail(api_client):
     r = api_client.get("/api/components")
     j = r.get_json()
     assert set(j["components"].keys()) == {
-        "boiler1", "pump1", "mixer1", "rad_living", "rad_bed",
-        "floor_living", "ac_living", "living", "bedroom"}
+        "boiler1", "pump1", "mixer1", "pump2", "mixer2",
+        "rad_living", "rad_bed", "floor_living", "ac_living", "living", "bedroom"}
     assert j["components"]["mixer1"]["controls"]["pulse_open"]["momentary"] is True
     r = api_client.get("/api/components/boiler1")
     j = r.get_json()
@@ -110,7 +110,7 @@ def test_scenario_and_connections(api_client):
     r = api_client.get("/api/scenario")
     assert r.get_json()["scenario"]["name"] == "demo_house"
     r = api_client.get("/api/connections")
-    assert len(r.get_json()["connections"]) == 22
+    assert len(r.get_json()["connections"]) == 24
 
 
 def test_state_snapshot(api_client):

@@ -37,8 +37,8 @@ def tiny_scenario(**over):
 
 def test_demo_scenario_loads_and_steps(engine):
     st = engine.status()
-    assert st["components"] == 9
-    assert st["connections"] == 22
+    assert st["components"] == 11
+    assert st["connections"] == 24
     assert st["running"] is False
     t0 = engine.sim_time
     engine.step(720, 5.0)  # 1 simulated hour

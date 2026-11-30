@@ -117,9 +117,12 @@ Code transfer to the remote (pick one; none of them install anything on either h
 
 ## Running the simulation
 
-- Dashboard: `http://<host>:8080/` — component cards with live sensors, control
-  widgets (toggles, setpoints, mixer pulse buttons), editable internal params,
-  temperature chart, connection list, Start/Stop/Restart/Step buttons.
+- Dashboard: `http://<host>:8081/` — auto-generated **scenario diagram** (SVG:
+  boiler on top, one column per hydraulic circuit with forward/return lines,
+  pumps, mixers, radiators, floor pipes, rooms and AC units, live values on the
+  units), component cards with live sensors, control widgets (toggles, setpoints,
+  mixer pulse buttons), editable internal params, temperature chart, connection
+  list, Start/Stop/Restart/Step buttons.
 - Live mode: `POST /api/sim/start` (background thread ticks every `tick_interval`
   real seconds, advancing `dt` sim-seconds; time scale = `dt/tick_interval`).
   Stop with `POST /api/sim/stop`. `POST /api/sim/restart` reloads the scenario file
@@ -127,7 +130,8 @@ Code transfer to the remote (pick one; none of them install anything on either h
 - REST API (prefix `/api`): `status`, `sim/start|stop|restart|step`, `scenario`,
   `connections`, `components`, `components/<id>` (+ `/sensors`, `/controls`,
   `/controls/<name>` POST, `/params`, `/params/<name>` GET/POST/PUT), `controls`
-  (bulk POST), `sensors` (flat), `state`, `history`.
+  (bulk POST), `sensors` (flat), `state`, `history`, `diagram` (layout JSON),
+  `diagram.svg` (scenario schematic with live values).
 - MQTT (optional, `--mqtt-host` / enabled by the `mqtt` module):
   publish `{prefix}/{sim}/sensors/{comp}/{sensor}` + `{prefix}/{sim}/time`;
   subscribe `{prefix}/{sim}/control/{comp}/{ctrl}/set`, `.../param/{comp}/{p}/set`,

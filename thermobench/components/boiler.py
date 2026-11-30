@@ -36,8 +36,8 @@ class Boiler(Component):
     input_ports = {
         "return_temp": PortSpec("input", "number", "°C", combine="average",
                                 description="Return water from the circuit"),
-        "flow": PortSpec("input", "number", "L/min", combine="last",
-                         description="Circuit flow driven by the pump"),
+        "flow": PortSpec("input", "number", "L/min", combine="sum",
+                         description="Total circuit flow driven by the pumps"),
     }
     output_ports = {
         "supply_temp": PortSpec("output", "number", "°C"),

@@ -1,9 +1,10 @@
 """REST API for the simulator (Flask blueprint factory)."""
 from __future__ import annotations
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, jsonify, request
 
 from .component import ComponentError
+from .diagram import build_diagram, render_svg
 from .engine import EngineError
 
 
@@ -156,5 +157,17 @@ def make_api(engine) -> Blueprint:
     @bp.get("/history")
     def history():
         return jsonify({"ok": True, **engine.history_series()})
+
+    # ---- scenario diagram ------------------------------------------------------
+    @bp.get("/diagram")
+    def diagram():
+        return jsonify({"ok": True, **build_diagram(engine.snapshot())})
+
+    @bp.get("/diagram.svg")
+    def diagram_svg():
+        svg = render_svg(build_diagram(engine.snapshot()))
+        resp = Response(svg, mimetype="image/svg+xml")
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
 
     return bp

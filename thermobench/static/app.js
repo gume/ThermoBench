@@ -5,6 +5,7 @@
 const POLL_MS = 1000;
 let specs = {};          // component descriptions from /api/components
 let lastState = null;
+let lastDiagram = "";    // last rendered scenario SVG (avoids needless DOM churn)
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -50,8 +51,20 @@ async function refresh() {
     lastState = st;
     render(st);
     drawChart(await api("/api/history"));
+    await refreshDiagram();
     showError(null);
   } catch (e) { showError(e.message); }
+}
+
+async function refreshDiagram() {
+  try {
+    const r = await fetch("/api/diagram.svg", { cache: "no-store" });
+    const svg = await r.text();
+    if (svg === lastDiagram) return;
+    lastDiagram = svg;
+    const host = document.getElementById("diagram");
+    if (host) host.innerHTML = svg;
+  } catch (e) { /* diagram is optional */ }
 }
 
 function render(st) {

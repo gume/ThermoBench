@@ -106,6 +106,12 @@ curl -s http://localhost:8081/api/components/living/sensors
 
 Things to try on the dashboard / API:
 
+- look at the **Scenario** panel: the diagram is generated from the scenario file —
+  boiler on top, one column per hydraulic circuit (forward + return lines), with
+  pump, mixer, radiators/floor pipes and the room boxes, all showing live values.
+  Raw SVG: `curl -s http://localhost:8081/api/diagram.svg`; layout JSON:
+  `curl -s http://localhost:8081/api/diagram`
+
 - toggle `boiler1.on`, change `boiler1.setpoint` (e.g. 70 °C) — watch
   `boiler1.supply_temp` and room temperatures on the chart,
 - hold the mixer `pulse_open` / `pulse_close` buttons — `mixer1.position` moves
