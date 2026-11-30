@@ -13,7 +13,7 @@ services:
     # TB_HA_IMAGE in config/tb.env, e.g.
     #   TB_HA_IMAGE=ghcr.io/home-assistant/home-assistant:2026.11.0
     image: ${TB_HA_IMAGE:-ghcr.io/home-assistant/home-assistant:stable}
-    container_name: thermobench-ha
+    container_name: ${TB_STACK_PROJECT:-thermobench}-ha
     profiles: ["homeassistant"]
     restart: unless-stopped
     ports:
@@ -29,7 +29,7 @@ services:
   ha-bridge:
     build: ./apps/homeassistant/bridge
     image: thermobench/ha-bridge:latest
-    container_name: thermobench-ha-bridge
+    container_name: ${TB_STACK_PROJECT:-thermobench}-ha-bridge
     profiles: ["homeassistant"]
     restart: unless-stopped
     depends_on: [homeassistant]

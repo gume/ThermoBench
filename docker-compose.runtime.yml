@@ -42,6 +42,8 @@ services:
       TB_REPO: ${TB_REPO:-https://github.com/gume/ThermoBench.git}
       TB_BRANCH: ${TB_BRANCH:-main}
       TB_PORT: ${TB_PORT:-8081}
+      # compose project of the app stack; containers are named <project>-<service>
+      TB_STACK_PROJECT: ${TB_STACK_PROJECT:-thermobench}
       # default scenario of the simulator app, and the ports of the add-on apps;
       # the agent passes its own environment on to every compose call
       TB_SCENARIO: ${TB_SCENARIO:-}

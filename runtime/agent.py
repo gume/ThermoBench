@@ -564,13 +564,25 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None, apps=None) 
         return [*files, "--project-directory", project_dir, *profiles]
 
     def project_name() -> str:
+        """Compose project of the app stack, e.g. `thermobench`.
+
+        The compose file may interpolate it (`name: ${TB_STACK_PROJECT:-thermobench}`),
+        so the pattern is resolved with this container's environment.
+        """
         rel = str((manifest("simulator") or {}).get("compose") or "docker-compose.yml")
         try:
             text = (TB_HOME / rel).read_text()
         except OSError:
             return ""
-        m = re.search(r"^name:\s*([A-Za-z0-9_.-]+)\s*$", text, re.MULTILINE)
-        return m.group(1) if m else ""
+        m = re.search(r"^name:\s*(\S+)\s*$", text, re.MULTILINE)
+        return _interpolate(m.group(1)) if m else ""
+
+    def _interpolate(value: str) -> str:
+        """Resolve `${VAR:-default}` / `${VAR}` in a compose value."""
+        def repl(match):
+            var, _, default = match.group(1).partition(":-")
+            return os.environ.get(var, default)
+        return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*(?::-?[^}]*)?)\}", repl, value)
 
     def host_project_dir():
         """The service folder as the docker daemon sees it (host path), or None.

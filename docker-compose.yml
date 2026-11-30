@@ -17,13 +17,13 @@
 # Env (config/tb.env or environment):
 #   TB_PORT      host port for the web UI/API (default 8081)
 #   TB_SCENARIO  scenario file inside the container (default scenarios/demo_house.yaml)
-name: thermobench
+name: ${TB_STACK_PROJECT:-thermobench}
 
 services:
   simulator:
     build: .
     image: thermobench/simulator:latest
-    container_name: thermobench-simulator
+    container_name: ${TB_STACK_PROJECT:-thermobench}-simulator
     restart: unless-stopped
     ports:
       - "${TB_PORT:-8081}:8080"   # host port TB_PORT -> container 8080

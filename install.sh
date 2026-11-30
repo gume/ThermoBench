@@ -17,7 +17,7 @@
 # nothing is installed on the host OS.
 #
 # Env overrides: TB_REPO, TB_BRANCH, TB_PORT, TB_RUNTIME_PORT, TB_APPS, and
-# TB_RUNTIME_PROJECT/TB_AGENT_CONTAINER for a second install on the same host.
+# TB_RUNTIME_PROJECT/TB_AGENT_CONTAINER/TB_STACK_PROJECT for a second install.
 # TB_HOME is always the folder the script runs from.
 set -eu
 
@@ -25,6 +25,7 @@ TB_HOME="$PWD"
 TB_REPO="${TB_REPO:-https://github.com/gume/ThermoBench}"
 TB_BRANCH="${TB_BRANCH:-main}"
 TB_PORT="${TB_PORT:-8081}"
+TB_STACK_PROJECT="${TB_STACK_PROJECT:-thermobench}"
 TB_RUNTIME_PORT="${TB_RUNTIME_PORT:-8091}"
 TB_APPS="${TB_APPS:-simulator}"
 
@@ -57,7 +58,7 @@ if docker inspect "$agent_name" >/dev/null 2>&1; then
   One install per host. Remove that one, or run this one next to it with different
   names and ports:
     TB_RUNTIME_PROJECT=thermobench-runtime-2 TB_AGENT_CONTAINER=thermobench-runtime-2 \
-    TB_RUNTIME_PORT=8092 sh -s < install.sh"
+    TB_STACK_PROJECT=thermobench2 TB_RUNTIME_PORT=8092 TB_PORT=8082 sh -s < install.sh"
   fi
 fi
 
@@ -107,6 +108,8 @@ TB_HOST_DIR="$TB_HOME"
 # compose project and container of the agent (change both for a second install)
 : "\${TB_RUNTIME_PROJECT:=${TB_RUNTIME_PROJECT:-thermobench-runtime}}"
 : "\${TB_AGENT_CONTAINER:=$agent_name}"
+# compose project of the app stack (containers are <project>-<service>)
+: "\${TB_STACK_PROJECT:=$TB_STACK_PROJECT}"
 # apps deployed by \`POST /rapi/deploy\` with no body:
 TB_APPS="$TB_APPS"
 EOF
@@ -118,7 +121,7 @@ chmod +x bin/tbctl 2>/dev/null || true
 log "starting the runtime agent (its own compose project: thermobench-runtime)"
 TB_HOST_DIR="$TB_HOME" TB_RUNTIME_PORT="$TB_RUNTIME_PORT" TB_APPS="$TB_APPS" \
   TB_RUNTIME_PROJECT="${TB_RUNTIME_PROJECT:-thermobench-runtime}" \
-  TB_AGENT_CONTAINER="$agent_name" \
+  TB_AGENT_CONTAINER="$agent_name" TB_STACK_PROJECT="$TB_STACK_PROJECT" \
   docker compose -f docker-compose.runtime.yml up -d --build
 
 # ---- 6. wait for it -------------------------------------------------------------

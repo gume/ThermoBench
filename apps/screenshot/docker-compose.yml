@@ -5,7 +5,7 @@ services:
   screenshot:
     build: ./apps/screenshot
     image: thermobench/screenshot:latest
-    container_name: thermobench-screenshot
+    container_name: ${TB_STACK_PROJECT:-thermobench}-screenshot
     profiles: ["screenshot"]
     restart: unless-stopped
     # no host port needed; reached on the compose network as "screenshot:8080"

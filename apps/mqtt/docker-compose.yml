@@ -4,7 +4,7 @@
 services:
   mosquitto:
     image: eclipse-mosquitto:2
-    container_name: thermobench-mqtt
+    container_name: ${TB_STACK_PROJECT:-thermobench}-mqtt
     profiles: ["mqtt"]
     restart: unless-stopped
     ports:

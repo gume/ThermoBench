@@ -8,7 +8,7 @@ services:
   heatpumpsn:
     build: .
     image: thermobench/heatpumpsn:latest
-    container_name: thermobench-heatpumpsn
+    container_name: ${TB_STACK_PROJECT:-thermobench}-heatpumpsn
     profiles: ["heatpumpsn"]
     restart: unless-stopped
     # no depends_on on purpose: the broker may be the mqtt app, a host broker or
