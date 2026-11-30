@@ -12,7 +12,9 @@
 # is an app deployed through the API:
 #
 #   curl -X POST localhost:8091/rapi/deploy -d '{"apps":["simulator"]}'
-name: thermobench-runtime
+# project and container name: one agent per host by default. A second install on
+# the same host sets TB_RUNTIME_PROJECT/TB_AGENT_CONTAINER (install.sh tells you).
+name: ${TB_RUNTIME_PROJECT:-thermobench-runtime}
 
 services:
   runtime:
@@ -20,7 +22,7 @@ services:
       context: .
       dockerfile: runtime/Dockerfile
     image: thermobench/runtime:latest
-    container_name: thermobench-runtime
+    container_name: ${TB_AGENT_CONTAINER:-thermobench-runtime}
     restart: unless-stopped
     ports:
       - "${TB_RUNTIME_PORT:-8091}:8090"   # host port TB_RUNTIME_PORT -> container 8090

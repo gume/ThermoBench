@@ -43,7 +43,23 @@ docker info >/dev/null 2>&1 || die "the docker daemon is not reachable by $(id -
 docker compose version >/dev/null 2>&1 || die "the docker compose plugin is required (docker compose version)"
 log "docker: $(docker version --format '{{.Server.Version}}' 2>/dev/null || echo present), compose plugin ok"
 
-# ---- 3. fetch the runtime only --------------------------------------------------
+# ---- 3. one agent per host ------------------------------------------------------
+# The agent container has a fixed name, so a second install would take over the
+# first one's container (and its mounts) instead of starting next to it.
+agent_name="${TB_AGENT_CONTAINER:-thermobench-runtime}"
+if docker inspect "$agent_name" >/dev/null 2>&1; then
+  running_from="$(docker inspect "$agent_name" --format \
+    '{{range .Mounts}}{{if eq .Destination "/srv/thermobench"}}{{.Source}}{{end}}{{end}}')"
+  if [ -n "$running_from" ] && [ "$running_from" != "$TB_HOME" ]; then
+    die "a runtime agent is already running here from $running_from (container $agent_name).
+  One install per host. Remove that one, or run this one next to it with different
+  names and ports:
+    TB_RUNTIME_PROJECT=thermobench-runtime-2 TB_AGENT_CONTAINER=thermobench-runtime-2 \
+    TB_RUNTIME_PORT=8092 sh -s < install.sh"
+  fi
+fi
+
+# ---- 4. fetch the runtime only --------------------------------------------------
 # The repository is the distribution channel: the tarball carries the agent, the
 # manager script and the compose file for this one container. App sources stay
 # out of the folder until you deploy them.
@@ -84,6 +100,9 @@ if [ ! -f config/tb.env ]; then
 # absolute path of this folder on the host: the agent container mounts it under the
 # same name, so compose builds the apps from paths the docker CLI can read
 TB_HOST_DIR="$TB_HOME"
+# compose project and container of the agent (change both for a second install)
+: "\${TB_RUNTIME_PROJECT:=${TB_RUNTIME_PROJECT:-thermobench-runtime}}"
+: "\${TB_AGENT_CONTAINER:=$agent_name}"
 # apps deployed by \`POST /rapi/deploy\` with no body:
 TB_APPS="$TB_APPS"
 EOF
@@ -91,12 +110,14 @@ EOF
 fi
 chmod +x bin/tbctl 2>/dev/null || true
 
-# ---- 4. start the agent ---------------------------------------------------------
+# ---- 5. start the agent ---------------------------------------------------------
 log "starting the runtime agent (its own compose project: thermobench-runtime)"
 TB_HOST_DIR="$TB_HOME" TB_RUNTIME_PORT="$TB_RUNTIME_PORT" TB_APPS="$TB_APPS" \
+  TB_RUNTIME_PROJECT="${TB_RUNTIME_PROJECT:-thermobench-runtime}" \
+  TB_AGENT_CONTAINER="$agent_name" \
   docker compose -f docker-compose.runtime.yml up -d --build
 
-# ---- 5. wait for it -------------------------------------------------------------
+# ---- 6. wait for it -------------------------------------------------------------
 i=0
 while [ "$i" -lt 60 ]; do
   if curl -fsS "http://localhost:$TB_RUNTIME_PORT/rapi/health" >/dev/null 2>&1; then
@@ -106,7 +127,7 @@ while [ "$i" -lt 60 ]; do
   sleep 2
 done
 if ! curl -fsS "http://localhost:$TB_RUNTIME_PORT/rapi/health" >/dev/null 2>&1; then
-  die "the agent did not answer on port $TB_RUNTIME_PORT; check: docker logs thermobench-runtime"
+  die "the agent did not answer on port $TB_RUNTIME_PORT; check: docker logs $agent_name"
 fi
 
 echo
