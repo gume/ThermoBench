@@ -40,6 +40,7 @@ import subprocess
 import tarfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -386,6 +387,27 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
                 return json.load(r)
         except Exception as e:
             return {"error": str(e)}
+
+    def reachable_url(url: str) -> str:
+        """Rewrite a tunnel URL into one the containers can reach.
+
+        Clients hand in `http://localhost:<TB_PORT>/...` (the tunnel), but the screenshot
+        container reaches the simulator as `http://simulator:8080/...`. Path and query are
+        preserved; anything else is passed through untouched.
+        """
+        if app.config["MODE"] != "docker":
+            return url
+        try:
+            parts = urllib.parse.urlsplit(url)
+        except ValueError:
+            return url
+        if parts.hostname not in ("localhost", "127.0.0.1"):
+            return url
+        if str(parts.port or "") not in ("", str(app.config["TB_PORT"])):
+            return url
+        sim = urllib.parse.urlsplit(app.config["SIM_URL"])
+        return urllib.parse.urlunsplit((sim.scheme, sim.netloc, parts.path or "/",
+                                        parts.query, ""))
 
     def venv_pids():
         out = {}
@@ -814,10 +836,14 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
         if not shot_url:
             return err("screenshot module not enabled; add 'screenshot' to TB_MODULES", 503)
         url = request.args.get("url", f"http://localhost:{app.config['TB_PORT']}/")
+        url = reachable_url(url)
         full = "1" if request.args.get("full") == "1" else "0"
+        query = f"{shot_url}?url={urllib.request.quote(url, safe='')}&full={full}"
+        for extra in ("width", "height"):
+            if request.args.get(extra):
+                query += f"&{extra}={int(request.args[extra])}"
         try:
-            with urllib.request.urlopen(f"{shot_url}?url={urllib.request.quote(url, safe='')}&full={full}",
-                                        timeout=90) as r:
+            with urllib.request.urlopen(query, timeout=120) as r:
                 png = r.read()
                 ctype = r.headers.get("Content-Type", "image/png")
         except Exception as e:

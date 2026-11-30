@@ -33,10 +33,10 @@ FX_OFF = 30               # forward line offset inside a column
 EMIT_OFF, EMIT_W, EMIT_H = 52, 96, 46
 RX_OFF = 176              # return line offset inside a column
 ROOM_OFF, ROOM_W = 196, 106
-PUMP_Y, MIXER_Y = 140, 196
-ROWS_Y0 = 246
+PUMP_Y, MIXER_Y = 140, 210
+ROWS_Y0 = 268
 ROW_H = 74
-LEGEND_H = 64
+LEGEND_H = 74
 
 COLORS = {"supply": "#d2793a", "return": "#3d7ab8", "cold": "#3d7ab8", "air": "#e8a33d"}
 MUTED = "#8494a3"
@@ -228,16 +228,21 @@ def build_diagram(snapshot: dict) -> dict:
     labels.append({"x": width - M, "y": 18, "text": meta, "size": 10,
                    "anchor": "end", "fill": MUTED, "cls": "diag-muted"})
 
-    legend_y = height - 22
-    labels.append({"x": M, "y": legend_y + 4, "text": "forward (supply)", "size": 10,
+    legend_y = height - 26
+    # swatch first, label underneath it: the line must not run through the text
+    pipes.append({"points": [(M, legend_y), (M + 40, legend_y)], "kind": "supply", "width": 3})
+    pipes.append({"points": [(M + 170, legend_y), (M + 200, legend_y)], "kind": "return",
+                  "width": 3})
+    pipes.append({"points": [(M + 300, legend_y), (M + 330, legend_y)], "kind": "cold",
+                  "width": 2})
+    pipes.append({"points": [(M + 300, legend_y + 6), (M + 330, legend_y + 6)], "kind": "air",
+                  "width": 2})
+    labels.append({"x": M, "y": legend_y + 20, "text": "forward (supply)", "size": 10,
                    "anchor": "start", "fill": MUTED, "cls": "diag-muted"})
-    labels.append({"x": M + 170, "y": legend_y + 4, "text": "return", "size": 10,
+    labels.append({"x": M + 170, "y": legend_y + 20, "text": "return", "size": 10,
                    "anchor": "start", "fill": MUTED, "cls": "diag-muted"})
-    labels.append({"x": M + 300, "y": legend_y + 4, "text": "mixer cold / air heat", "size": 10,
+    labels.append({"x": M + 300, "y": legend_y + 20, "text": "mixer cold / air heat", "size": 10,
                    "anchor": "start", "fill": MUTED, "cls": "diag-muted"})
-    pipes.append({"points": [(M + 30, legend_y), (M + 70, legend_y)], "kind": "supply", "width": 3})
-    pipes.append({"points": [(M + 100, legend_y), (M + 130, legend_y)], "kind": "return", "width": 3})
-    pipes.append({"points": [(M + 235, legend_y), (M + 265, legend_y)], "kind": "cold", "width": 2})
 
     return {"scenario": scenario.get("name", "scenario"), "width": width, "height": height,
             "columns": columns, "nodes": nodes, "pipes": pipes, "labels": labels}
@@ -298,7 +303,10 @@ def _node_svg(n: dict) -> str:
                     f'stroke="#5b6d80" stroke-width="1.5" class="diag-box"/>')
         body.append(f'<path d="M {cx - 4:.1f} {y + h / 2 - 6:.1f} L {cx + 7:.1f} {y + h / 2:.1f} '
                     f'L {cx - 4:.1f} {y + h / 2 + 6:.1f} Z" fill="#8fb3d9" class="diag-icon"/>')
-        body.append(_text(cx, y + h + 14, f"{n['id']}  {_f(v.get('flow'), 1, ' L/min')}", 9,
+        # label to the right of the symbol, inside the forward/return corridor, so it never
+        # sits on the forward pipe
+        body.append(_text(cx + 19, y + h / 2 + 3.5,
+                          f"{n['id']}  {_f(v.get('flow'), 1, ' L/min')}", 9, anchor="start",
                           fill=MUTED))
 
     elif role == "mixer":
@@ -311,13 +319,18 @@ def _node_svg(n: dict) -> str:
         body.append(f'<circle cx="{cx:.1f}" cy="{y + h / 2:.1f}" r="15" fill="#232b36" '
                     f'stroke="#5b6d80" stroke-width="1.5" class="diag-box"/>')
         body.append(_text(cx, y + h / 2 + 4, "M", 11, weight="600"))
-        gy = y + h + 8
-        body.append(f'<rect x="{cx - 22:.1f}" y="{gy:.1f}" width="44" height="5" rx="2.5" '
+        # value label beside the symbol, inside the forward/return corridor: the supply pipe
+        # runs through cx and the cold port line at mixing height, so anything centred or
+        # straddling those would hide the connections
+        lx = cx + 19
+        body.append(_text(lx, y + h / 2 - 5,
+                          f"{pos * 100:.0f}%  {_f(v.get('supply_temp'), 1, '°C')}", 9,
+                          anchor="start", fill=MUTED))
+        gy = y + h / 2 + 9
+        body.append(f'<rect x="{lx:.1f}" y="{gy:.1f}" width="44" height="4" rx="2" '
                     f'fill="#3a4552" class="diag-gauge"/>')
-        body.append(f'<rect x="{cx - 22:.1f}" y="{gy:.1f}" width="{44 * pos:.1f}" height="5" '
-                    f'rx="2.5" fill="#d2793a" class="diag-gauge-fill"/>')
-        body.append(_text(cx, gy + 16, f"{pos * 100:.0f}%  {_f(v.get('supply_temp'), 1, '°C')}",
-                          9, fill=MUTED))
+        body.append(f'<rect x="{lx:.1f}" y="{gy:.1f}" width="{44 * pos:.1f}" height="4" '
+                    f'rx="2" fill="#d2793a" class="diag-gauge-fill"/>')
 
     elif role == "emitter":
         body.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{w}" height="{h}" rx="6" '

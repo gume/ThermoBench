@@ -21,19 +21,27 @@
     <button id="btn-step100" title="advance 100 steps">Step x100</button>
   </div>
   <div id="error" class="error hidden"></div>
+  <nav class="tabs" role="tablist" aria-label="dashboard sections">
+    <button class="tab active" role="tab" aria-selected="true" data-tab="plant">Plant</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="components">Components</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="trends">Trends</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="connections">Connections</button>
+  </nav>
 </header>
 <main>
-  <section class="card">
+  <section class="tabpanel card active" role="tabpanel" data-tab="plant">
     <h2>Scenario</h2>
     <div id="diagram" class="diagram" aria-label="scenario diagram"></div>
   </section>
-  <section class="card">
+  <section class="tabpanel" role="tabpanel" data-tab="components">
+    <section id="components"></section>
+  </section>
+  <section class="tabpanel card" role="tabpanel" data-tab="trends">
     <h2>Temperatures</h2>
     <canvas id="chart" width="960" height="260"></canvas>
     <div id="legend" class="legend"></div>
   </section>
-  <section id="components"></section>
-  <section class="card">
+  <section class="tabpanel card" role="tabpanel" data-tab="connections">
     <h2>Connections</h2>
     <ul id="connections" class="connections"></ul>
   </section>

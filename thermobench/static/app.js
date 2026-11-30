@@ -6,6 +6,9 @@ const POLL_MS = 1000;
 let specs = {};          // component descriptions from /api/components
 let lastState = null;
 let lastDiagram = "";    // last rendered scenario SVG (avoids needless DOM churn)
+let activeTab = "plant"; // remembered across reloads
+
+const TABS = ["plant", "components", "trends", "connections"];
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -50,10 +53,34 @@ async function refresh() {
     const st = await api("/api/state");
     lastState = st;
     render(st);
-    drawChart(await api("/api/history"));
-    await refreshDiagram();
+    // the drawing and the chart are only fetched while their tab is visible
+    if (activeTab === "plant") await refreshDiagram();
+    if (activeTab === "trends") await refreshChart();
     showError(null);
   } catch (e) { showError(e.message); }
+}
+
+async function refreshChart() {
+  try {
+    drawChart(await api("/api/history"));
+  } catch (e) { /* chart is optional */ }
+}
+
+function setTab(name, remember = true) {
+  if (!TABS.includes(name)) name = "plant";
+  activeTab = name;
+  if (remember) { try { localStorage.setItem("tb-tab", name); } catch (e) {} }
+  for (const btn of document.querySelectorAll(".tabs .tab")) {
+    const on = btn.dataset.tab === name;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-selected", on ? "true" : "false");
+  }
+  for (const panel of document.querySelectorAll(".tabpanel")) {
+    panel.classList.toggle("active", panel.dataset.tab === name);
+  }
+  // load what the newly shown tab needs
+  if (name === "plant") refreshDiagram();
+  if (name === "trends") refreshChart();
 }
 
 async function refreshDiagram() {
@@ -255,6 +282,14 @@ window.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btn-restart").addEventListener("click", () => post("/api/sim/restart", { run: true }));
   document.getElementById("btn-step10").addEventListener("click", () => post("/api/sim/step", { steps: 10 }));
   document.getElementById("btn-step100").addEventListener("click", () => post("/api/sim/step", { steps: 100 }));
+  for (const btn of document.querySelectorAll(".tabs .tab")) {
+    btn.addEventListener("click", () => setTab(btn.dataset.tab));
+  }
+  let saved = "plant";
+  try { saved = localStorage.getItem("tb-tab") || "plant"; } catch (e) {}
+  // ?tab=components opens a specific tab (deep link; also used by the screenshot service)
+  const wanted = new URLSearchParams(location.search).get("tab");
+  setTab(wanted || saved, !wanted);
   api("/api/components").then(j => { specs = j.components; }).catch(() => {});
   refresh();
   setInterval(refresh, POLL_MS);
