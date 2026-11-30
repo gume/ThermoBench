@@ -32,6 +32,7 @@ import shlex
 import shutil
 import subprocess
 import tarfile
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -96,6 +97,34 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
 
     def dc(*args, timeout=300):
         return run(["docker", "compose", *compose_args(), *args], timeout=timeout)
+
+    def stack_services() -> list:
+        """Compose services except the agent's own ("runtime") container."""
+        r = dc("config", "--services", timeout=60)
+        return [s for s in (r.stdout or "").split() if s and s != "runtime"]
+
+    def fix_tree_perms() -> None:
+        """Make the service folder readable/manageable by the host user.
+
+        Uploaded files are written by the container user; without this the folder
+        can end up 0600 and the ssh fallback (bin/tbctl sync/deploy) cannot read it.
+        """
+        for root, dirs, files in os.walk(TB_HOME):
+            try:
+                os.chmod(root, 0o755)
+            except OSError:
+                pass
+            for d in dirs:
+                try:
+                    os.chmod(os.path.join(root, d), 0o755)
+                except OSError:
+                    pass
+            for f in files:
+                mode = 0o755 if (f.endswith(".sh") or os.path.basename(root) == "bin") else 0o644
+                try:
+                    os.chmod(os.path.join(root, f), mode)
+                except OSError:
+                    pass
 
     def sim_probe(path="/api/status", timeout=3):
         try:
@@ -206,16 +235,33 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
 
     @app.post("/rapi/down")
     def down():
+        """Stop the services. The agent itself keeps running so the API stays usable;
+        use ?all=1 to tear down the whole stack (which also stops this agent)."""
         if app.config["MODE"] == "docker":
-            r = dc("down")
-            return jsonify({"ok": r.returncode == 0, "output": (r.stdout + r.stderr)[-4000:]})
+            if request.args.get("all") == "1":
+                threading.Thread(target=lambda: dc("down"), daemon=True).start()
+                return jsonify({"ok": True,
+                                "note": "stopping the whole stack, including this agent"})
+            names = stack_services()
+            r = dc("stop", *names) if names else dc("stop")
+            return jsonify({"ok": r.returncode == 0, "services": names or "all",
+                            "output": (r.stdout + r.stderr)[-4000:]})
         return jsonify({"ok": True, "result": venv_down()})
 
     @app.post("/rapi/restart")
     def restart():
+        """Recreate the stack services with the current code/config.
+
+        The agent's own container ("runtime") is deliberately excluded: recreating
+        it from inside would kill the running compose command mid-way.
+        """
         if app.config["MODE"] == "docker":
-            r = dc("up", "-d", "--force-recreate")
-            return jsonify({"ok": r.returncode == 0, "output": (r.stdout + r.stderr)[-4000:]})
+            names = stack_services()
+            if not names:
+                return err("no services found in the compose project", 500)
+            r = dc("up", "-d", "--force-recreate", "--no-deps", *names)
+            return jsonify({"ok": r.returncode == 0, "services": names,
+                            "output": (r.stdout + r.stderr)[-4000:]})
         venv_down()
         return jsonify({"ok": True, "result": venv_up()})
 
@@ -314,6 +360,7 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
         data = request.get_data()
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
+        fix_tree_perms()
         return jsonify({"ok": True, "path": str(p.relative_to(TB_HOME)), "size": len(data)})
 
     @app.post("/rapi/upload-tar")
@@ -344,6 +391,7 @@ def create_app(tb_home=None, mode=None, sim_url=None, shot_url=None) -> Flask:
                 safe_members.append(m)
             tf.extractall(TB_HOME, members=safe_members)
             count = sum(1 for m in safe_members if m.isfile())
+        fix_tree_perms()
         return jsonify({"ok": True, "files_written": count, "tb_home": str(TB_HOME)})
 
     # ---- screenshot ---------------------------------------------------------------

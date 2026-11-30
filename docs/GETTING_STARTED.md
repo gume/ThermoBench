@@ -180,7 +180,8 @@ Expected tail of the output: `66 passed`.
 ## 8. Stop / clean up
 
 ```bash
-curl -s -X POST http://localhost:8091/rapi/down      # stop the stack (containers removed)
+curl -s -X POST http://localhost:8091/rapi/down      # stop the services (agent keeps running)
+curl -s -X POST "http://localhost:8091/rapi/down?all=1"   # tear down everything, incl. the agent
 # start again later:
 curl -s -X POST http://localhost:8091/rapi/up
 ```

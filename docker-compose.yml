@@ -57,3 +57,6 @@ services:
       TB_MODULES: ${TB_MODULES:-}
       SIM_URL: http://simulator:8080
       SHOT_URL: ${SHOT_URL:-http://screenshot:8080/shot}
+    # run the agent from the mounted service folder so `push-api` updates take
+    # effect on restart without rebuilding the image
+    command: ["python3", "/srv/thermobench/runtime/agent.py"]

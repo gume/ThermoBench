@@ -210,7 +210,7 @@ folder (path traversal is rejected with 403).
 | `GET /rapi/health` | agent info, mode, service folder |
 | `GET /rapi/status` | stack containers/processes + live simulator `/api/status` |
 | `GET /rapi/logs?service=&tail=` | logs of a service (default simulator) |
-| `POST /rapi/up` `·` `/rapi/down` `·` `/rapi/restart` | manage the docker stack (with enabled module profiles) |
+| `POST /rapi/up` `·` `/rapi/down` `·` `/rapi/restart` | manage the stack: `down` stops the services but keeps the agent alive (`?all=1` tears down everything), `restart` recreates the services with current code/config (the agent excludes its own container) |
 | `POST /rapi/exec` `{"service","cmd"}` | run a debug command inside a container |
 | `POST /rapi/test?args=-q` | **run the pytest suite on the remote host** (inside the simulator container) |
 | `POST /rapi/refresh` | git pull (optional path) + restart |

@@ -99,6 +99,19 @@ def test_upload_tar_rejects_non_tar(client):
     assert r.status_code == 400
 
 
+def test_upload_tar_normalizes_permissions(client, sandbox):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, content, mode in [("notes.txt", b"x", 0o600), ("bin/tbctl", b"#!/bin/sh\n", 0o600)]:
+            ti = tarfile.TarInfo(name)
+            ti.size = len(content)
+            ti.mode = mode
+            tf.addfile(ti, io.BytesIO(content))
+    client.post("/rapi/upload-tar", data=buf.getvalue(), content_type="application/gzip")
+    assert (sandbox / "notes.txt").stat().st_mode & 0o777 == 0o644
+    assert (sandbox / "bin" / "tbctl").stat().st_mode & 0o777 == 0o755
+
+
 def test_screenshot_503_without_module(client):
     r = client.get("/rapi/screenshot?url=http://localhost:8080/")
     assert r.status_code == 503
