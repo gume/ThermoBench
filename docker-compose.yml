@@ -20,10 +20,11 @@ services:
     volumes:
       # bind mounts inside the service folder: code/scenario/test changes apply
       # on container restart without rebuilding the image (tests run in the
-      # container via POST /rapi/test)
+      # container via POST /rapi/test, which also imports runtime.agent)
       - ./thermobench:/app/thermobench
       - ./scenarios:/app/scenarios
       - ./tests:/app/tests:ro
+      - ./runtime:/app/runtime:ro
     environment:
       TB_SCENARIO: ${TB_SCENARIO:-scenarios/demo_house.yaml}
       TB_MQTT_HOST: ${TB_MQTT_HOST:-}   # set by the mqtt module override
