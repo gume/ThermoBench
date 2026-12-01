@@ -151,6 +151,31 @@ truth and no polling.
 | bool control | `switch.<sim>_<comp>_<control>` → `…/control/<comp>/<control>/set` |
 | numeric control | `number.<sim>_<comp>_<control>` (min/max/step from the component spec) |
 | momentary control | `button.<sim>_<comp>_<control>` → `…/control/<comp>/<control>/pulse` |
+| declared `climate` | `climate.<sim>_<comp>_<climate name>` (mode + target + current temperature) |
+
+A component that declares a `climate` in its catalogue becomes **one** `climate` entity
+instead of a bag of switches and numbers. The AC is the only such type today: the entity
+carries the mode (`off` / `heat`), the target temperature and the action (`heating` /
+`idle`), and — this is the point — its `current_temperature` is the unit's **own**
+thermometer (`…/sensors/ac_living/temp_measured`), not the room sensor. It reads a little
+off: a fixed bias, the lag of the sensing element and a bit of ADC noise. See
+[SCENARIO.md](SCENARIO.md) for the model and how to tune it.
+
+The controls the climate owns (`mode_control`, `temperature_control`) are skipped in the
+control loop, so `setpoint` does not also appear as a `number` entity. Everything else the
+component has stays its own entity: `switch…_on` and the power/energy sensors.
+
+```bash
+TOKEN=…                       # bin/tbctl ha status | jq -r .token
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"entity_id":"climate.thermobench_demo_house_ac_living_air_conditioner","hvac_mode":"off"}' \
+  http://ha.localhost:8090/api/services/climate/set_hvac_mode
+curl -s localhost:8090/api/components/ac_living/controls   # -> {"on": false, "hvac": "off", …}
+```
+
+`set_temperature` on the same entity writes `setpoint`; `hvac_mode: heat` turns `on` back
+on. The entity goes `unknown` while the simulator is stopped, because its availability
+topics are offline.
 
 Every component of the scenario becomes one HA device (`ThermoBench <scenario>`), so a
 dashboard shows the plant as it is described in the scenario file. Availability comes
@@ -161,8 +186,9 @@ The mixer's pulsed controls are the reason the simulator supports a `pulse` topi
 `button` press publishes `1` to `…/control/mixer1/pulse_open/pulse` and the simulator
 opens the valve itself for that many seconds and releases it. No state is kept in HA.
 
-In the scenario `heatpumpsn_house` the bridge creates 69 entities (18 components:
-54 sensors, 5 binary sensors, 6 switches, 2 numbers, 2 buttons). Boolean sensors are
+In the scenario `heatpumpsn_house` the bridge creates 73 entities (19 components:
+57 sensors, 5 binary sensors, 6 switches, 2 numbers, 2 buttons, 1 climate). Boolean
+sensors are
 `binary_sensor` entities on purpose — a numeric sensor cannot carry an on/off state.
 The simulator publishes those booleans as JSON `true` / `false`, exactly what the
 discovery config declares as `payload_on` / `payload_off`.

@@ -180,3 +180,66 @@ def test_guide_is_served_as_markdown(api_client):
 def test_unknown_guide_and_path_escape_are_refused(api_client):
     assert api_client.get("/api/guides/NOPE.md").status_code == 404
     assert api_client.get("/api/guides/../thermobench/api.py").status_code == 404
+
+
+# ---- what a client needs to render a thermostat -------------------------------
+def test_the_ac_is_described_as_a_climate_entity(api_client):
+    j = api_client.get("/api/components/ac_living").get_json()
+    climate = j["description"]["climate"]
+    assert climate is not None
+    assert climate["current_temperature"] == "temp_measured"
+    assert climate["temperature_control"] == "setpoint"
+    assert climate["mode_control"] == "hvac"
+    assert climate["modes"] == ["off", "heat"]
+    assert climate["action_sensor"] == "running"
+
+
+def test_the_thermometer_it_declares_really_exists(api_client):
+    j = api_client.get("/api/components/ac_living").get_json()
+    climate = j["description"]["climate"]
+    for field, table in (("current_temperature", "sensors"), ("action_sensor", "sensors"),
+                         ("temperature_control", "controls"), ("mode_control", "controls")):
+        assert climate[field] in j["description"][table]
+
+
+def test_the_measured_temperature_is_a_sensor_like_any_other(api_client):
+    api_client.post("/api/sim/step", json={"steps": 200})
+    sensors = api_client.get("/api/components/ac_living/sensors").get_json()["sensors"]
+    assert "temp_measured" in sensors
+    assert isinstance(sensors["temp_measured"], float)
+
+
+def test_the_measured_temperature_reads_a_little_off_the_room(api_client):
+    """Its own thermometer, not the room sensor: bias + lag + noise, so not equal."""
+    api_client.post("/api/sim/step", json={"steps": 200})
+    room = api_client.get("/api/components/living/sensors").get_json()["sensors"]
+    ac = api_client.get("/api/components/ac_living/sensors").get_json()["sensors"]
+    assert ac["temp_measured"] != pytest.approx(room["temperature"], abs=1e-6)
+    assert abs(ac["temp_measured"] - room["temperature"]) < 5.0  # still believable
+
+
+def test_only_the_ac_declares_a_climate(api_client):
+    types = api_client.get("/api/component-types").get_json()["types"]
+    declared = sorted(name for name, t in types.items() if t["climate"])
+    assert declared == ["ac"]
+
+
+def test_the_scenario_schema_carries_the_climate_block(api_client):
+    """A client composing a scenario sees the catalogue, climate block included."""
+    types = api_client.get("/api/scenario/schema").get_json()["x-component-types"]
+    assert types["ac"]["climate"]["mode_control"] == "hvac"
+    assert types["room"]["climate"] is None
+
+
+def test_hvac_mode_drives_the_unit_and_its_target(api_client):
+    api_client.post("/api/components/ac_living/controls/hvac", json={"value": "off"})
+    j = api_client.get("/api/components/ac_living/controls").get_json()["controls"]
+    assert j["on"] is False and j["hvac"] == "off"
+    api_client.post("/api/components/ac_living/controls/hvac", json={"value": "heat"})
+    j = api_client.get("/api/components/ac_living/controls").get_json()["controls"]
+    assert j["on"] is True and j["hvac"] == "heat" and j["mode"] == "heat"
+
+
+def test_an_unknown_hvac_mode_is_refused(api_client):
+    r = api_client.post("/api/components/ac_living/controls/hvac", json={"value": "cool"})
+    assert r.status_code == 400

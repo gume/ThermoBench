@@ -49,6 +49,9 @@ UNITS = {
     "%": (None, "measurement"),
 }
 
+# Home Assistant wants a bare C or F on a climate entity, not the display unit
+TEMP_UNITS = {"°C": "C", "C": "C", "°F": "F", "F": "F"}
+
 _stop = False
 
 
@@ -185,11 +188,70 @@ class Bridge:
             "device": self.device(sim),
         }
 
+    def climate_entity(self, sim: str, cid: str, desc: dict, spec: dict,
+                       controls: dict) -> tuple[str, dict] | None:
+        """One `climate` entity for a component that declares itself as a thermostat.
+
+        The component tells us which control is the mode, which is the target and
+        which *sensor* is its own thermometer — the reading it regulates on, which is
+        not the room temperature. Two template fields are needed because control
+        values travel as JSON (`"heat"`, `22.0`) while sensor values do not.
+        """
+        current = spec.get("current_temperature") or ""
+        if current not in desc.get("sensors", {}):
+            return None
+        mode_control = spec.get("mode_control") or ""
+        temp_control = spec.get("temperature_control") or ""
+        cfg = {
+            "component": "climate",
+            **self.common(sim, f"{cid}_climate",
+                          f"{label(cid)} {spec.get('name') or 'thermostat'}",
+                          component=cid),
+            "modes": list(spec.get("modes") or ["off", "heat"]),
+            "current_temperature_topic":
+                f"{PREFIX}/{sim}/sensors/{cid}/{current}",
+        }
+        if mode_control:
+            cfg.update({
+                "mode_state_topic": f"{PREFIX}/{sim}/controls/{cid}/{mode_control}",
+                "mode_state_template": "{{ value_json }}",
+                "mode_command_topic": f"{PREFIX}/{sim}/control/{cid}/{mode_control}/set",
+            })
+        if temp_control and temp_control in controls:
+            target = controls[temp_control]
+            cfg.update({
+                "temperature_state_topic": f"{PREFIX}/{sim}/controls/{cid}/{temp_control}",
+                "temperature_state_template": "{{ value_json }}",
+                "temperature_command_topic":
+                    f"{PREFIX}/{sim}/control/{cid}/{temp_control}/set",
+                "min_temp": target.get("min", 5.0),
+                "max_temp": target.get("max", 30.0),
+                "temp_step": 0.5,
+            })
+            if TEMP_UNITS.get((target.get("unit") or "").strip()):
+                cfg["temperature_unit"] = TEMP_UNITS[target["unit"].strip()]
+        action = spec.get("action_sensor") or ""
+        if action in desc.get("sensors", {}):
+            cfg.update({
+                "action_topic": f"{PREFIX}/{sim}/sensors/{cid}/{action}",
+                "action_template": "{{ 'heating' if value_json else 'idle' }}",
+            })
+        return (f"{DISCOVERY}/climate/thermobench/{slug(sim)}_{cid}/config", cfg)
+
     def entities(self, components: dict, sim: str) -> dict[str, dict]:
         """component id -> discovery configs keyed by their MQTT topic."""
         out: dict[str, dict] = {}
         for cid, desc in components.items():
             ctype = desc.get("type", "component")
+            spec = desc.get("climate") or {}
+            # the controls the climate entity already owns must not appear twice
+            covered = {spec.get("temperature_control"), spec.get("mode_control")}
+            if spec:
+                made = self.climate_entity(sim, cid, desc, spec,
+                                           desc.get("controls") or {})
+                if made is not None:
+                    topic, cfg = made
+                    out[topic] = cfg
             for sname, spec in desc.get("sensors", {}).items():
                 kind = spec.get("kind", "number")
                 if kind == "bool":
@@ -219,6 +281,8 @@ class Bridge:
                 topic = f"{DISCOVERY}/sensor/thermobench/{slug(sim)}_{cid}_{sname}/config"
                 out[topic] = cfg
             for cname, spec in desc.get("controls", {}).items():
+                if cname in covered:
+                    continue                     # the climate entity owns this one
                 state = f"{PREFIX}/{sim}/controls/{cid}/{cname}"
                 base = {**self.common(sim, f"{cid}_{cname}",
                                       f"{label(cid)} {label(cname)}", component=cid)}

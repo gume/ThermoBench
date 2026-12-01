@@ -45,6 +45,26 @@ class PortSpec:
     description: str = ""
 
 
+@dataclass
+class ClimateSpec:
+    """How a component looks as one ``climate`` entity in Home Assistant.
+
+    A component that declares this is published as a single thermostat instead of a
+    pile of switches: the mode control carries the Home Assistant modes (``off``,
+    ``heat``, …), the temperature control is the target, and ``current_temperature``
+    names the *sensor* the device measures with — its own thermometer, not the room's.
+
+    The names are checked when the component is created, so a typo in a scenario
+    fails at load instead of producing a silently broken entity.
+    """
+    current_temperature: str                  # sensor: what the device measures
+    temperature_control: str = ""             # control: target temperature (number)
+    mode_control: str = ""                    # control: the Home Assistant modes
+    modes: tuple = ("off", "heat")
+    action_sensor: str = ""                   # sensor (bool): heating / idle
+    name: str = ""                            # defaults to the component id
+
+
 def _default_for_kind(kind: str) -> Any:
     return {"number": 0.0, "bool": False, "string": ""}[kind]
 
@@ -74,6 +94,23 @@ class Component:
         if controls:
             for k, v in controls.items():
                 self.set_control(str(k), v)
+        self._check_climate()
+
+    def _check_climate(self) -> None:
+        """A climate declaration must point at real fields: fail at load, not later."""
+        spec = getattr(self, "climate", None)
+        if spec is None:
+            return
+        for what, name, table in (
+                ("current_temperature (sensor)", spec.current_temperature, self.sensors),
+                ("action_sensor (sensor)", spec.action_sensor, self.sensors),
+                ("temperature_control (control)", spec.temperature_control, self.controls),
+                ("mode_control (control)", spec.mode_control, self.controls)):
+            if name and name not in table:
+                raise ComponentError(
+                    f"{self.id}: climate.{what} '{name}' is not one of {sorted(table)}")
+        if not spec.current_temperature:
+            raise ComponentError(f"{self.id}: climate needs a current_temperature sensor")
 
     # ---- value handling --------------------------------------------------
     @staticmethod
@@ -154,6 +191,15 @@ class Component:
             return {n: {"kind": s.kind, "default": s.default, "min": s.min, "max": s.max,
                         "unit": s.unit, "momentary": s.momentary, "description": s.description}
                     for n, s in table.items()}
+        spec = getattr(cls, "climate", None)
+        climate = None if spec is None else {
+            "name": spec.name or "",
+            "current_temperature": spec.current_temperature,
+            "temperature_control": spec.temperature_control,
+            "mode_control": spec.mode_control,
+            "modes": list(spec.modes),
+            "action_sensor": spec.action_sensor,
+        }
         return {
             "type": cls.type_name,
             "controls": fields(cls.controls),
@@ -164,6 +210,7 @@ class Component:
                             for n, p in cls.input_ports.items()},
             "output_ports": {n: {"kind": p.kind, "unit": p.unit, "description": p.description}
                              for n, p in cls.output_ports.items()},
+            "climate": climate,
         }
 
 

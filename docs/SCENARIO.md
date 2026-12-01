@@ -103,7 +103,21 @@ unregulated, whatever `heat_request` says.
 sums the heat its emitters deliver, loses heat through its envelope and publishes
 `temperature`. What decides whether heating runs is a controller app (see
 [CONTROLLERS.md](CONTROLLERS.md)) or, inside a room, the AC unit, which is the only
-component with a room thermostat (`on`, `mode`, `setpoint`, `hysteresis_c`).
+component with a room thermostat (`on`, `mode`, `hvac`, `setpoint`, `hysteresis_c`).
+
+**The AC has its own thermometer.** `temp_measured` is what the unit believes the room
+temperature is, and it is deliberately not `room.temperature`: the sensor model applies a
+fixed bias (`sensor_offset_c`, default `0.6 K`), a first-order lag from the mass of the
+sensing element (`sensor_tau_s`, default `120 s`) and gaussian noise from the ADC
+(`sensor_noise_c`, default `0.15 K`). The noise is seeded from `sensor_seed` and the
+component id, so a run repeats exactly. The thermostat regulates on the measured value,
+not on the room, which is why an AC with a correct setpoint still cycles a little early or
+late. Set `sensor_noise_c: 0` and `sensor_offset_c: 0` for an ideal sensor.
+
+`hvac` is the mode as a thermostat sees it — `off` or `heat`. Writing it sets `on` and
+`mode` together, and it follows them when they change, so a client can drive the unit
+through the one control that matches the physical front panel. It is the control that
+becomes the `climate` entity in Home Assistant (see [HOME_ASSISTANT.md](HOME_ASSISTANT.md)).
 
 Scenarios that set `controls: {setpoint: …}` on a room are rejected — the room never had a
 thermostat, so the loader refuses rather than silently ignoring it.
@@ -117,7 +131,7 @@ Key parameters (full list and ranges: `GET /api/component-types`):
 | `mixer` | `pulse_rate` (position per second while a pulse is active), `lag_s`, `initial_position`, `before_pump` (layout hint for the diagram) |
 | `radiator` | `rated_power_kw`, `nominal_delta_t`, `exponent`, `circuit` (column in the diagram) |
 | `floor` | `rated_power_kw`, `slab_capacity_kj_per_k`, `pipe_ua_w_per_k`, `floor_ua_w_per_k`, `circuit` |
-| `ac` | `rated_heat_kw`, `cop`, `hysteresis_c`, `lag_s` |
+| `ac` | `rated_heat_kw`, `cop`, `hysteresis_c`, `lag_s`, `sensor_offset_c`, `sensor_tau_s`, `sensor_noise_c`, `sensor_seed` |
 | `room` | `volume_m3`, `ua_w_per_k`, `internal_capacity_kj_per_k`, `outdoor_temp`, `solar_gain_kw`, `initial_temp` |
 
 ## Connections

@@ -61,7 +61,7 @@ def test_room_type_has_no_controls_in_the_catalogue(api_client):
     assert types["room"]["controls"] == {}
     assert "temperature" in types["room"]["sensors"]
     # the AC is the component that carries the in-room thermostat
-    assert set(types["ac"]["controls"]) == {"on", "mode", "setpoint"}
+    assert set(types["ac"]["controls"]) == {"on", "mode", "hvac", "setpoint"}
 
 
 def test_ac_setpoint_is_the_room_thermostat_that_acts():

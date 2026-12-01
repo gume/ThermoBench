@@ -1,7 +1,8 @@
 """Unit tests for the individual starter components."""
 import pytest
 
-from thermobench.component import ComponentError, create_component
+from thermobench.component import (ClimateSpec, Component, ComponentError, FieldSpec,
+                                   create_component)
 
 
 def make(ctype, comp_id="t1", params=None, controls=None):
@@ -227,3 +228,93 @@ def test_unknown_control_and_range_check():
         b.set_control("setpoint", 999.0)  # above max 90
     b.set_control("on", "off")
     assert b.get_control("on") is False
+
+
+# ---- the AC's own thermometer --------------------------------------------------
+def test_ac_reports_its_own_temperature_with_a_bias():
+    """The thermostat reads the room plus its offset, not the room."""
+    a = make("ac", params={"sensor_offset_c": 0.6, "sensor_noise_c": 0.0,
+                           "sensor_tau_s": 0.0},
+             controls={"on": False, "mode": "off", "setpoint": 22.0})
+    s = run(a, 120, inputs={"room_temp": 20.0})
+    assert s["temp_measured"] == pytest.approx(20.6, abs=0.05)
+
+
+def test_ac_thermometer_lags_the_room():
+    """A sensing element has mass: a step in the room shows up late, not at once."""
+    a = make("ac", params={"sensor_offset_c": 0.0, "sensor_noise_c": 0.0,
+                           "sensor_tau_s": 300.0},
+             controls={"on": False, "mode": "off", "setpoint": 22.0})
+    a.step(1.0, {"room_temp": 20.0})              # first sample: starts at the truth
+    first = a.sensor_values()["temp_measured"]
+    a.step(1.0, {"room_temp": 24.0})              # the room jumps 4 K
+    after_one = a.sensor_values()["temp_measured"]
+    assert first == pytest.approx(20.0, abs=1e-6)
+    assert after_one < 24.0                        # not there yet
+    assert after_one > first                       # but moving
+    s = run(a, 3600, inputs={"room_temp": 24.0})
+    assert s["temp_measured"] == pytest.approx(24.0, abs=0.2)
+
+
+def test_ac_thermometer_noise_is_reproducible():
+    """Same seed, same run: a demo has to look the same twice."""
+    def series(seed):
+        a = make("ac", params={"sensor_noise_c": 0.3, "sensor_seed": seed},
+                 controls={"on": False, "mode": "off"})
+        return [run(a, 1, inputs={"room_temp": 20.0})["temp_measured"]
+                for _ in range(30)]
+
+    assert series(7) == series(7)
+    assert series(7) != series(8)
+
+
+def test_ac_thermometer_reads_nothing_without_a_room():
+    a = make("ac", controls={"on": False, "mode": "off"})
+    a.step(1.0, {})
+    assert a.sensor_values()["temp_measured"] == 0.0
+
+
+# ---- the climate declaration ----------------------------------------------------
+def test_the_ac_declares_itself_as_a_climate_entity():
+    desc = create_component("ac", "ac1").describe_class()
+    climate = desc["climate"]
+    assert climate["current_temperature"] == "temp_measured"
+    assert climate["temperature_control"] == "setpoint"
+    assert climate["mode_control"] == "hvac"
+    assert climate["modes"] == ["off", "heat"]
+    assert climate["action_sensor"] == "running"
+    # the controls it names really exist
+    assert climate["temperature_control"] in desc["controls"]
+    assert climate["mode_control"] in desc["controls"]
+    assert climate["current_temperature"] in desc["sensors"]
+
+
+def test_hvac_is_the_one_control_home_assistant_drives():
+    a = make("ac", controls={"on": True, "mode": "heat", "setpoint": 21.0})
+    assert a.get_control("hvac") == "heat"
+    a.set_control("hvac", "off")
+    assert a.get_control("on") is False
+    assert a.get_control("hvac") == "off"
+    a.set_control("hvac", "heat")
+    assert a.get_control("on") is True
+    assert a.get_control("mode") == "heat"
+    # and it follows the other two when they change
+    a.set_control("mode", "off")
+    assert a.get_control("hvac") == "off"
+    with pytest.raises(ComponentError):
+        a.set_control("hvac", "cool")
+
+
+def test_components_without_a_climate_say_so():
+    assert create_component("room", "r1").describe_class()["climate"] is None
+
+
+def test_a_broken_climate_declaration_fails_at_load():
+    class Broken(Component):
+        type_name = "broken_climate"
+        sensors = {"temp": FieldSpec("number")}
+        climate = ClimateSpec(current_temperature="not_there")
+
+    with pytest.raises(ComponentError) as exc:
+        Broken("b1")
+    assert "current_temperature" in str(exc.value)

@@ -113,3 +113,76 @@ def test_the_simulator_publishes_what_the_bridge_expects():
     published = component_status_topic("thermobench", "house", "boiler1")
     expected = load_bridge().availability_for("house", "boiler1")[1]["topic"]
     assert published == expected
+
+
+# ---- a component that is a thermostat, not a bag of controls --------------------
+AC = {
+    "type": "ac",
+    "sensors": {"temp_measured": {"kind": "number", "unit": "°C"},
+                "running": {"kind": "bool"},
+                "heat_kw": {"kind": "number", "unit": "kW"}},
+    "controls": {"on": {"kind": "bool"},
+                 "mode": {"kind": "string"},
+                 "hvac": {"kind": "string"},
+                 "setpoint": {"kind": "number", "min": 5, "max": 30, "unit": "°C"}},
+    "climate": {"name": "Air conditioner", "current_temperature": "temp_measured",
+                "temperature_control": "setpoint", "mode_control": "hvac",
+                "modes": ["off", "heat"], "action_sensor": "running"},
+}
+
+
+def climate_configs(bridge, components=None):
+    b = bridge.Bridge.__new__(bridge.Bridge)
+    return b.entities(components or {"ac1": AC}, "house")
+
+
+def test_a_thermostat_becomes_one_climate_entity(bridge):
+    configs = climate_configs(bridge)
+    cfg = configs["homeassistant/climate/thermobench/house_ac1/config"]
+    assert cfg["component"] == "climate"
+    assert cfg["modes"] == ["off", "heat"]
+    assert cfg["unique_id"] == "thermobench_house_ac1_climate"
+
+
+def test_the_climate_shows_the_units_own_thermometer(bridge):
+    """Not the room sensor: the reading the device makes, bias and noise included."""
+    cfg = climate_configs(bridge)["homeassistant/climate/thermobench/house_ac1/config"]
+    assert cfg["current_temperature_topic"] == \
+        "thermobench/house/sensors/ac1/temp_measured"
+
+
+def test_the_climate_drives_the_mode_and_the_target_over_the_control_topics(bridge):
+    cfg = climate_configs(bridge)["homeassistant/climate/thermobench/house_ac1/config"]
+    # the simulator publishes control values as JSON, so state has to unwrap them
+    assert cfg["mode_state_topic"] == "thermobench/house/controls/ac1/hvac"
+    assert cfg["mode_state_template"] == "{{ value_json }}"
+    assert cfg["mode_command_topic"] == "thermobench/house/control/ac1/hvac/set"
+    assert cfg["temperature_state_topic"] == "thermobench/house/controls/ac1/setpoint"
+    assert cfg["temperature_command_topic"] == "thermobench/house/control/ac1/setpoint/set"
+    assert (cfg["min_temp"], cfg["max_temp"]) == (5, 30)
+    assert cfg["action_topic"] == "thermobench/house/sensors/ac1/running"
+    assert "heating" in cfg["action_template"]
+
+
+def test_the_controls_the_climate_owns_are_not_published_twice(bridge):
+    configs = climate_configs(bridge)
+    names = {topic.split("/")[-2] for topic in configs}
+    assert "house_ac1_hvac" not in names        # the climate already carries it
+    assert "house_ac1_setpoint" not in names
+    # the master switch and the sensors stay their own entities
+    assert "house_ac1_on" in names
+    assert "house_ac1_temp_measured" in names
+
+
+def test_components_without_a_climate_get_no_climate_entity(bridge):
+    configs = climate_configs(bridge, {"boiler1": {
+        "type": "boiler",
+        "sensors": {"supply_temp": {"kind": "number", "unit": "°C"}},
+        "controls": {"on": {"kind": "bool"}}}})
+    assert not [t for t in configs if t.startswith("homeassistant/climate/")]
+
+
+def test_the_climate_states_the_bare_temperature_unit_home_assistant_accepts(bridge):
+    """`°C` is refused outright by HA ("invalid temperature unit")."""
+    cfg = climate_configs(bridge)["homeassistant/climate/thermobench/house_ac1/config"]
+    assert cfg["temperature_unit"] == "C"
