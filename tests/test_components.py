@@ -102,6 +102,43 @@ def test_pump_ramps_to_rated_flow_and_stops():
     assert s["running"] is False
 
 
+def test_the_pump_carries_a_forward_and_a_return_thermometer():
+    p = make("pump")
+    s = run(p, 10.0, inputs={"flow_temp": 48.0, "return_temp": 39.5})
+    assert s["flow_temp"] == pytest.approx(48.0)
+    assert s["return_temp"] == pytest.approx(39.5)
+    assert s["delta_t"] == pytest.approx(8.5)      # what the circuit gave up
+
+
+def test_the_pump_reports_no_drop_when_only_the_forward_pipe_is_measured():
+    p = make("pump")
+    s = run(p, 10.0, inputs={"flow_temp": 48.0})
+    assert s["flow_temp"] == pytest.approx(48.0)
+    assert s["return_temp"] == pytest.approx(48.0)
+    assert s["delta_t"] == pytest.approx(0.0)
+
+
+def test_a_pump_with_no_thermometers_keeps_its_last_reading():
+    """Nothing is wired: the meters read ambient, not zero."""
+    p = make("pump")
+    s = run(p, 10.0)
+    assert s["flow_temp"] == pytest.approx(20.0)
+    assert s["delta_t"] == pytest.approx(0.0)
+
+
+def test_the_return_thermometer_averages_a_manifold_of_emitters():
+    """Three radiators come back through one pipe: the meter reads the mix."""
+    from thermobench.engine import _combine
+    spec = make("pump").input_ports["return_temp"]
+    assert spec.combine == "average"
+    assert _combine(spec.combine, [40.0, 35.0, 30.0]) == pytest.approx(35.0)
+
+
+def test_the_forward_pipe_takes_one_source_not_an_average():
+    spec = make("pump").input_ports["flow_temp"]
+    assert spec.combine == "last"
+
+
 # ---- mixer ------------------------------------------------------------------
 def test_mixer_pulses_move_position_and_clamp():
     m = make("mixer", params={"pulse_rate": 0.1, "lag_s": 0.0, "initial_position": 0.5})

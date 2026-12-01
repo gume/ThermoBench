@@ -329,9 +329,15 @@ def _node_svg(n: dict) -> str:
                     f'L {cx - 4:.1f} {y + h / 2 + 6:.1f} Z" fill="#8fb3d9" class="diag-icon"/>')
         # label to the right of the symbol, inside the forward/return corridor, so it never
         # sits on the forward pipe
-        body.append(_text(cx + 19, y + h / 2 + 3.5,
+        body.append(_text(cx + 19, y + h / 2 + 1,
                           f"{n['id']}  {_f(v.get('flow'), 1, ' L/min')}", 9, anchor="start",
                           fill=MUTED))
+        # the two pipe thermometers: forward over return, the drop between them
+        if v.get("flow_temp") is not None:
+            body.append(_text(cx + 19, y + h / 2 + 13,
+                              f"fwd {_f(v.get('flow_temp'), 1)} / ret "
+                              f"{_f(v.get('return_temp'), 1)} °C", 8, anchor="start",
+                              fill="#5f6d7c"))
 
     elif role == "mixer":
         pos = n["params"].get("initial_position", 0.5)

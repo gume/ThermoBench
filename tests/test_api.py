@@ -110,7 +110,7 @@ def test_scenario_and_connections(api_client):
     r = api_client.get("/api/scenario")
     assert r.get_json()["scenario"]["name"] == "demo_house"
     r = api_client.get("/api/connections")
-    assert len(r.get_json()["connections"]) == 24
+    assert len(r.get_json()["connections"]) == 29
 
 
 def test_state_snapshot(api_client):

@@ -186,12 +186,17 @@ The mixer's pulsed controls are the reason the simulator supports a `pulse` topi
 `button` press publishes `1` to `…/control/mixer1/pulse_open/pulse` and the simulator
 opens the valve itself for that many seconds and releases it. No state is kept in HA.
 
-In the scenario `heatpumpsn_house` the bridge creates 73 entities (19 components:
-57 sensors, 5 binary sensors, 6 switches, 2 numbers, 2 buttons, 1 climate). Boolean
+In the scenario `heatpumpsn_house` the bridge creates 82 entities (19 components:
+66 sensors, 5 binary sensors, 6 switches, 2 numbers, 2 buttons, 1 climate). Boolean
 sensors are
 `binary_sensor` entities on purpose — a numeric sensor cannot carry an on/off state.
 The simulator publishes those booleans as JSON `true` / `false`, exactly what the
 discovery config declares as `payload_on` / `payload_off`.
+
+Every pump reports its circuit's two pipe thermometers as plain sensors —
+`sensor.<sim>_pump1_flow_temp` and `…_pump1_return_temp` (plus `…_delta_t`) — so a
+dashboard can show the forward and return temperatures at the pump, the same readings the
+drawing puts next to each pump symbol.
 
 The boiler exposes two switches, as the real plant has two: `…_boiler1_on` is the master
 switch and `…_boiler1_heat_request` is the controller's relay. The HeatpumpsN app drives

@@ -98,7 +98,7 @@ setting).
 
 | tab | content |
 |---|---|
-| **Plant** | the generated drawing: boiler on top, one column per circuit with forward and return lines, pumps, mixers, radiators, floor pipes, rooms, air units, with live values |
+| **Plant** | the generated drawing: boiler on top, one column per circuit with forward and return lines, pumps (with their forward/return pipe temperatures), mixers, radiators, floor pipes, rooms, air units, with live values |
 | **Components** | one card per component: sensors, editable controls, and a collapsible `params` panel |
 | **Trends** | temperature chart from `/api/history` |
 | **Connections** | the scenario's wiring, as a list |

@@ -102,6 +102,12 @@ connections:
   - {from: rad_living.return_temp, to: mixer1.cold_temp}
   - {from: floor_living.return_temp, to: mixer1.cold_temp}
   - {from: rad_bed.return_temp, to: mixer2.cold_temp}
+  # pipe thermometers at each pump: forward after its mixer, return from its emitters
+  - {from: mixer1.supply_temp, to: pump1.flow_temp}
+  - {from: mixer2.supply_temp, to: pump2.flow_temp}
+  - {from: rad_living.return_temp, to: pump1.return_temp}
+  - {from: floor_living.return_temp, to: pump1.return_temp}
+  - {from: rad_bed.return_temp, to: pump2.return_temp}
   # room temperature feedback to emitters and AC
   - {from: living.temperature, to: rad_living.room_temp}
   - {from: living.temperature, to: floor_living.room_temp}

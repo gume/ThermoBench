@@ -92,6 +92,17 @@ def test_svg_dimensions(diagram):
     assert f'height="{diagram["height"]:.0f}"' in svg
 
 
+def test_the_pump_shows_its_two_pipe_thermometers(engine):
+    """The forward/return readings sit at the pump, on its forward and return lines."""
+    engine.step(600, 5.0)
+    svg = render_svg(build_diagram(engine.snapshot()))
+    pumps = [c for c in engine.components.values() if c.type_name == "pump"]
+    assert pumps
+    for p in pumps:
+        s = p.sensor_values()
+        assert f"fwd {s['flow_temp']:.1f} / ret {s['return_temp']:.1f} °C" in svg
+
+
 def test_boiler_master_switch_is_drawn_apart_from_the_burner(engine):
     """Boiler on + burner off is a normal firing cycle and must not read as 'off'."""
     from thermobench.diagram import render_svg as svg_of

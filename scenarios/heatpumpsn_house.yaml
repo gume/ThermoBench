@@ -192,6 +192,18 @@ connections:
   - {from: floor_bath.return_temp, to: boiler1.return_temp}
   - {from: floor_bath.return_temp, to: mixer1.cold_temp}
 
+  # pipe thermometers at each pump: forward is what feeds the circuit, return is the
+  # manifold coming back to it (the floor circuit has its mixer in front of the pump)
+  - {from: boiler1.supply_temp, to: pump1.flow_temp}
+  - {from: boiler1.supply_temp, to: pump2.flow_temp}
+  - {from: mixer1.supply_temp, to: pump3.flow_temp}
+  - {from: rad_living.return_temp, to: pump1.return_temp}
+  - {from: rad_kitchen.return_temp, to: pump1.return_temp}
+  - {from: rad_hall.return_temp, to: pump1.return_temp}
+  - {from: rad_bed.return_temp, to: pump2.return_temp}
+  - {from: rad_office.return_temp, to: pump2.return_temp}
+  - {from: floor_bath.return_temp, to: pump3.return_temp}
+
   # room feedback into the emitters
   - {from: living.temperature, to: rad_living.room_temp}
   - {from: living.temperature, to: ac_living.room_temp}

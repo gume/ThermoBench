@@ -122,12 +122,31 @@ becomes the `climate` entity in Home Assistant (see [HOME_ASSISTANT.md](HOME_ASS
 Scenarios that set `controls: {setpoint: …}` on a room are rejected — the room never had a
 thermostat, so the loader refuses rather than silently ignoring it.
 
+**Every pump carries its circuit's two pipe thermometers.** A pump moves water, it does not
+make temperature, so both readings arrive over connections: `flow_temp` is the forward pipe
+the pump pushes (the boiler outlet, or the mixer outlet when the mixer sits in front of the
+pump), `return_temp` is the return pipe next to it, back from that circuit's emitters.
+`delta_t` is the difference — what the circuit gave up.
+
+```yaml
+  # forward after the mixer, return from the manifold of that circuit's emitters
+  - {from: mixer1.supply_temp, to: pump3.flow_temp}
+  - {from: floor_bath.return_temp, to: pump3.return_temp}
+```
+
+`return_temp` combines with `average`, so several emitters coming back through one pipe read
+as the mix; `flow_temp` takes a single source (`last`). Wire only one of them and the other
+follows it, with no drop reported; wire neither and both keep their last reading — which is
+what a pipe with no thermometer on it shows. The meters appear as ordinary sensors, in Home
+Assistant as `sensor.<sim>_pump1_flow_temp` / `…_return_temp` / `…_delta_t`, and on the
+drawing under each pump symbol.
+
 Key parameters (full list and ranges: `GET /api/component-types`):
 
 | type | parameters worth knowing |
 |---|---|
 | `boiler` | `rated_power_kw`, `tank_l`, `hysteresis_c`, `max_temp_c`, `standby_loss_kw`, `initial_tank_temp` |
-| `pump` | `rated_flow_lpm`, `ramp_s`, `power_w` |
+| `pump` | `rated_flow_lpm`, `ramp_s`, `power_w`; its sensors are `flow`, `running`, `power_w`, `energy_kwh` and the two pipe thermometers `flow_temp` / `return_temp` / `delta_t` |
 | `mixer` | `pulse_rate` (position per second while a pulse is active), `lag_s`, `initial_position`, `before_pump` (layout hint for the diagram) |
 | `radiator` | `rated_power_kw`, `nominal_delta_t`, `exponent`, `circuit` (column in the diagram) |
 | `floor` | `rated_power_kw`, `slab_capacity_kj_per_k`, `pipe_ua_w_per_k`, `floor_ua_w_per_k`, `circuit` |

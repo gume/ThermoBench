@@ -38,7 +38,7 @@ def tiny_scenario(**over):
 def test_demo_scenario_loads_and_steps(engine):
     st = engine.status()
     assert st["components"] == 12
-    assert st["connections"] == 24
+    assert st["connections"] == 29  # the pumps carry the two pipe thermometers each
     assert st["running"] is False
     t0 = engine.sim_time
     engine.step(720, 5.0)  # 1 simulated hour
@@ -68,6 +68,23 @@ def test_pump_off_stops_heat_flow(engine):
     flat = engine.flat_sensors()
     assert flat["pump1.flow"] == pytest.approx(0.0, abs=1e-6)
     assert flat["rad_living.heat_kw"] == 0.0
+
+
+def test_each_pump_measures_its_forward_and_return_pipe(engine):
+    engine.step(720, 5.0)
+    flat = engine.flat_sensors()
+    # parallel update: a meter reads the pipe as it was at the previous tick
+    prev = engine.history[-2]
+    # the forward meter sits on the pipe the pump pushes: after its mixer, before the emitters
+    assert flat["pump1.flow_temp"] == pytest.approx(prev["mixer1.supply_temp"], rel=1e-12)
+    assert flat["pump2.flow_temp"] == pytest.approx(prev["mixer2.supply_temp"], rel=1e-12)
+    # the return meter is the manifold coming back: above room, below the forward pipe
+    assert flat["living.temperature"] < flat["pump1.return_temp"] < flat["pump1.flow_temp"]
+    assert flat["pump1.delta_t"] == pytest.approx(
+        flat["pump1.flow_temp"] - flat["pump1.return_temp"], rel=1e-12)
+    # two emitters share pump1, so the return is their average, not the last one seen
+    assert flat["pump1.return_temp"] == pytest.approx(
+        (prev["rad_living.return_temp"] + prev["floor_living.return_temp"]) / 2.0, rel=1e-12)
 
 
 def test_mixer_pulse_with_duration_auto_releases(engine):

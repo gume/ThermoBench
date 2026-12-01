@@ -1,4 +1,12 @@
-"""Pump: on/off control driving hydraulic circuits. Ramps flow up/down over `ramp_s`."""
+"""Pump: on/off control driving hydraulic circuits. Ramps flow up/down over `ramp_s`.
+
+The pump also carries the two pipe thermometers of its circuit: the forward pipe it
+pushes (`flow_temp`) and the return pipe that comes back next to it (`return_temp`).
+A pump moves water, it does not make temperature, so both readings come in over
+connections — `flow_temp` from whatever feeds the circuit (boiler or mixer outlet) and
+`return_temp` from the emitters of that circuit. Unwired, the meters keep their last
+reading and report no drop, which is what a pipe with no thermometer on it shows.
+"""
 from __future__ import annotations
 
 from ..component import Component, FieldSpec, PortSpec, register
@@ -16,6 +24,12 @@ class Pump(Component):
         "running": FieldSpec("bool", False),
         "power_w": FieldSpec("number", 0.0, unit="W", description="Electrical power"),
         "energy_kwh": FieldSpec("number", 0.0, unit="kWh", description="Electrical energy"),
+        "flow_temp": FieldSpec("number", 20.0, unit="°C",
+                               description="Forward pipe: the water this pump pushes"),
+        "return_temp": FieldSpec("number", 20.0, unit="°C",
+                                 description="Return pipe beside it, back from the circuit"),
+        "delta_t": FieldSpec("number", 0.0, unit="K",
+                             description="Forward minus return: what the circuit gave up"),
     }
     params = {
         "rated_flow_lpm": FieldSpec("number", 12.0, 0.0, 200.0, "L/min"),
@@ -23,7 +37,14 @@ class Pump(Component):
         "power_w": FieldSpec("number", 60.0, 0.0, 5000.0, "W",
                              description="Electrical power at rated flow"),
     }
-    input_ports = {}
+    input_ports = {
+        # the two thermometers: the forward pipe it pushes, the return pipe beside it
+        "flow_temp": PortSpec("input", "number", "°C", combine="last",
+                              description="Supply water temperature at the pump"),
+        "return_temp": PortSpec("input", "number", "°C", combine="average",
+                                description="Return water temperature, averaged over the "
+                                            "emitters when several come back to one pump"),
+    }
     output_ports = {
         "flow": PortSpec("output", "number", "L/min"),
     }
@@ -41,3 +62,13 @@ class Pump(Component):
         self._sensors["power_w"] = pw
         self._sensors["energy_kwh"] += pw * dt / 3.6e6
         self._outputs["flow"] = flow
+
+        forward = inputs.get("flow_temp")
+        back = inputs.get("return_temp")
+        if forward is None:
+            forward = back if back is not None else self._sensors["flow_temp"]
+        if back is None:
+            back = forward
+        self._sensors["flow_temp"] = float(forward)
+        self._sensors["return_temp"] = float(back)
+        self._sensors["delta_t"] = float(forward) - float(back)
